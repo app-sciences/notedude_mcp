@@ -1,7 +1,9 @@
 # NoteDude Firebase MCP service
 
-Status: Accepted for implementation  
-Issue: [#1](https://github.com/appsciences/notedude_mcp/issues/1)  
+Status: Implemented
+
+Issue: [#1](https://github.com/appsciences/notedude_mcp/issues/1)
+
 Last updated: 2026-08-26
 
 ## Overview
