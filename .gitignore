@@ -1,0 +1,9 @@
+.env
+.env.*
+!.env.example
+.firebase/
+coverage/
+firebase-debug.log
+lib/
+node_modules/
+*.local

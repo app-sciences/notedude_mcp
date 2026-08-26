@@ -53,12 +53,12 @@ this version and must be specified separately before the endpoint can become mul
 
 Input:
 
-| Field | Type | Required | Rules |
-| --- | --- | --- | --- |
-| `audio_base64` | string | yes | Canonical or unpadded base64; decoded size at most 20 MiB |
-| `mime_type` | string | yes | One of the configured supported audio MIME types |
-| `filename` | string | no | Display/input filename only; path components are discarded |
-| `tags` | string[] | no | At most 20 unique tags, with or without `#` |
+| Field          | Type     | Required | Rules                                                      |
+| -------------- | -------- | -------- | ---------------------------------------------------------- |
+| `audio_base64` | string   | yes      | Canonical or unpadded base64; decoded size at most 20 MiB  |
+| `mime_type`    | string   | yes      | One of the configured supported audio MIME types           |
+| `filename`     | string   | no       | Display/input filename only; path components are discarded |
+| `tags`         | string[] | no       | At most 20 unique tags, with or without `#`                |
 
 Tags are normalized to lower-case `#[a-z0-9_-]+`. Empty audio, malformed base64, unsupported
 MIME types, invalid tags, and oversized audio are rejected before persistence.
