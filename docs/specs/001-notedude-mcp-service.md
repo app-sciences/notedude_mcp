@@ -1,0 +1,178 @@
+# NoteDude Firebase MCP service
+
+Status: Accepted for implementation  
+Issue: [#1](https://github.com/appsciences/notedude_mcp/issues/1)  
+Last updated: 2026-08-26
+
+## Overview
+
+This repository provides a remotely hosted Model Context Protocol (MCP) service for a
+single configured NoteDude account. The service creates audio notes, lists notes, lists
+notes by exact tag, and lists the NoteDude "today" task queue. It runs as a second-generation
+Firebase HTTPS Function and uses the stateless Streamable HTTP MCP transport.
+
+The original audio object is the source of truth. A transcript and summary are derived data:
+they may be regenerated, but the service never replaces or deletes the source object while
+creating a note.
+
+## Compatibility decisions
+
+The existing NoteDude application stores notes under `users/{uid}/notes/{noteId}` with the
+fields `content`, `pinned`, `tagPinned`, `createdAt`, and `updatedAt`. Tags are exact `#tag`
+tokens embedded in `content`; task queues use `#tasks-*`, including `#tasks-today`.
+
+The MCP service preserves that contract. Audio-specific data is stored separately under
+`users/{uid}/audioNotes/{noteId}`, keyed by the same note id. A completed audio note writes
+its AI summary followed by its normalized tags to the compatible `content` field. The full
+transcript remains in the audio metadata record. Existing non-audio notes remain listable.
+
+Accordingly, `list_tasks_due_today` means notes carrying the exact `#tasks-today` token.
+NoteDude does not currently have an independent calendar due-date field. Archived notes are
+excluded from normal list and task results unless a tool explicitly offers and receives an
+`include_archived` option.
+
+## MCP endpoint and security
+
+- Firebase export: `notedudeMcp`.
+- Transport: stateless Streamable HTTP, with one MCP server and transport per request.
+- Supported endpoint methods are delegated to the MCP transport after authentication.
+- Every request must carry `Authorization: Bearer <token>` matching the `MCP_AUTH_TOKEN`
+  Firebase secret. Missing or invalid credentials return HTTP 401 before MCP processing.
+- The service account uses Firebase Admin SDK access. The configured account id comes from
+  the required `NOTEDUDE_USER_UID` Firebase string parameter; callers cannot select another
+  user id.
+- The OpenAI API key is bound as the `OPENAI_API_KEY` Firebase secret. It is never accepted
+  in MCP tool arguments or written to logs or Firestore.
+
+Authentication identifies access to this single-account service. Per-user OAuth is outside
+this version and must be specified separately before the endpoint can become multi-tenant.
+
+## Tools
+
+### `create_audio_note`
+
+Input:
+
+| Field | Type | Required | Rules |
+| --- | --- | --- | --- |
+| `audio_base64` | string | yes | Canonical or unpadded base64; decoded size at most 20 MiB |
+| `mime_type` | string | yes | One of the configured supported audio MIME types |
+| `filename` | string | no | Display/input filename only; path components are discarded |
+| `tags` | string[] | no | At most 20 unique tags, with or without `#` |
+
+Tags are normalized to lower-case `#[a-z0-9_-]+`. Empty audio, malformed base64, unsupported
+MIME types, invalid tags, and oversized audio are rejected before persistence.
+
+Processing order:
+
+1. Allocate a Firestore note id.
+2. Save the exact decoded bytes to
+   `users/{uid}/audio-notes/{noteId}/source.<extension>` using a create-only storage
+   precondition. Record the byte length and SHA-256 digest as object metadata.
+3. Atomically create the compatible note record and audio metadata record with processing
+   status `processing`. The note content is a visible processing placeholder plus tags.
+4. Transcribe the preserved bytes through the configured AI adapter.
+5. Summarize the transcript through the configured AI adapter.
+6. Atomically store the transcript, summary, model identifiers, completion timestamp, and
+   status `ready`, and replace the compatible note content with the summary plus tags.
+
+The default production AI adapter uses OpenAI file transcription and the Responses API.
+`OPENAI_TRANSCRIPTION_MODEL` defaults to `gpt-transcribe`; `OPENAI_SUMMARY_MODEL` is a
+required Firebase string parameter so deployment owners choose the cost/quality point.
+
+If transcription, summarization, or the completion write fails after the source upload, the
+source object is retained. The audio metadata becomes `failed` with a sanitized stage and
+message, and the compatible note becomes a visible failed-processing placeholder. The tool
+returns an MCP error containing the note id but no secret or raw provider response. This
+version does not expose retry or deletion tools.
+
+Output includes the note id, processing status, summary, transcript, normalized tags, and a
+`gs://` source URI. It never returns audio bytes or a public download URL.
+
+### `list_notes`
+
+Lists compatible note records newest-updated first. Input supports `limit` (default 50,
+maximum 100) and `include_archived` (default false). Output includes id, content, title,
+timestamps, pin flags, derived exact tags, and whether matching audio metadata exists. It
+does not return transcript text or a source URI.
+
+### `list_notes_by_tag`
+
+Accepts one tag plus the same list controls. Matching is case-insensitive after normalization
+and exact: `#work` does not match `#workshop`. Results preserve newest-updated ordering.
+
+### `list_tasks_due_today`
+
+Returns unarchived notes with the exact `#tasks-today` tag, newest-updated first. It accepts
+only the bounded `limit`. Notes tagged `#tasks-done` are excluded defensively even if malformed
+legacy data contains both task tags.
+
+## Persistence model
+
+`users/{uid}/notes/{noteId}` remains compatible with NoteDude:
+
+```text
+content: string
+pinned: boolean
+tagPinned: boolean
+createdAt: number (Unix milliseconds)
+updatedAt: Firestore timestamp
+```
+
+`users/{uid}/audioNotes/{noteId}` stores:
+
+```text
+status: "processing" | "ready" | "failed"
+source: { uri, path, mimeType, filename, byteLength, sha256 }
+tags: string[]
+transcript?: string
+summary?: string
+models?: { transcription, summary }
+failure?: { stage, message }
+createdAt: Firestore timestamp
+updatedAt: Firestore timestamp
+completedAt?: Firestore timestamp
+```
+
+The production repository uses a Firestore batch when updating both records. List operations
+scan the configured user's notes and derive exact tags from content so legacy notes without a
+`tags` field remain discoverable. This is appropriate for the existing personal-note model;
+pagination/indexed tag materialization is deferred until collection size requires it.
+
+## Operational constraints
+
+- Runtime: Node.js 22 on Firebase Functions v2.
+- Region and memory may use checked-in defaults but remain ordinary Firebase deployment
+  settings, not credentials.
+- Maximum decoded audio size: 20 MiB. This leaves room for base64 and JSON overhead inside
+  the platform request limit and bounds function memory usage.
+- The function timeout must accommodate upload plus two AI calls.
+- No Firebase project id, bucket, testing channel, Slack channel, QA contact, or production
+  credential is invented by this repository. Application Default Credentials and the active
+  Firebase project supply Firebase resources at deployment/runtime.
+- Logs include stage, note id, duration, and sanitized errors; they never include audio,
+  transcript, bearer tokens, or API keys.
+
+## Test contract
+
+Unit tests cover input decoding, MIME and tag validation, exact tag matching, title derivation,
+processing order, successful persistence, and every post-upload failure stage. Repository and
+storage adapters are exercised against deterministic fakes.
+
+Integration tests connect an MCP client to the registered server, enumerate and call all four
+tools, and exercise the HTTP authentication/Streamable HTTP boundary. Production Firebase and
+OpenAI adapters are type-checked and tested with mocked SDK boundaries; credentials and live
+provider calls are not required. There is no browser UI, so Playwright is not applicable.
+
+CI runs formatting checks, linting, TypeScript checks, unit tests, integration tests, and the
+production build for pull requests and the protected main branch.
+
+## Acceptance criteria
+
+- The four tools are discoverable and callable through MCP.
+- A successful create preserves byte-identical original audio and returns stored transcript
+  and summary data.
+- A failure after upload leaves a traceable source object and failed record.
+- Note, tag, and today-task queries follow exact NoteDude tag semantics.
+- The endpoint rejects unauthenticated requests without invoking tool dependencies.
+- Firebase configuration, secrets, local checks, and deployment steps are documented.
