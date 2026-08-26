@@ -4,9 +4,11 @@ import { OpenAiProcessor } from "../../src/adapters/openai.js";
 
 describe("OpenAiProcessor", () => {
   it("transcribes the original file with the configured model", async () => {
-    const transcriptionsCreate = vi.fn(async () => ({
-      text: "  Exact transcript.  ",
-    }));
+    const transcriptionsCreate = vi.fn(
+      async (_input: { file: File; model: string }) => ({
+        text: "  Exact transcript.  ",
+      }),
+    );
     const responsesCreate = vi.fn();
     const processor = new OpenAiProcessor(
       {
@@ -37,9 +39,15 @@ describe("OpenAiProcessor", () => {
   });
 
   it("summarizes through the Responses API without changing the transcript", async () => {
-    const responsesCreate = vi.fn(async () => ({
-      output_text: "  Concise summary.  ",
-    }));
+    const responsesCreate = vi.fn(
+      async (_input: {
+        model: string;
+        instructions: string;
+        input: string;
+      }) => ({
+        output_text: "  Concise summary.  ",
+      }),
+    );
     const processor = new OpenAiProcessor(
       {
         audio: { transcriptions: { create: vi.fn() } },

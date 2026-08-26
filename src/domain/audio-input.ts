@@ -35,7 +35,7 @@ export class AudioInputError extends Error {
   }
 }
 
-function decodeCanonicalBase64(value: string): Buffer {
+function decodeCanonicalBase64(value: string, maxBytes: number): Buffer {
   if (value.length === 0) {
     throw new AudioInputError("Audio must not be empty.");
   }
@@ -52,6 +52,12 @@ function decodeCanonicalBase64(value: string): Buffer {
   const firstPadding = value.indexOf("=");
   if (firstPadding >= 0 && value.length % 4 !== 0) {
     throw new AudioInputError("audio_base64 has invalid padding.");
+  }
+
+  const paddingLength = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
+  const estimatedBytes = Math.floor((value.length * 3) / 4) - paddingLength;
+  if (estimatedBytes > maxBytes) {
+    throw new AudioInputError(`Audio must be at most ${maxBytes} bytes.`);
   }
 
   const bytes = Buffer.from(value, "base64");
@@ -92,8 +98,8 @@ export function decodeAudioInput(
     );
   }
 
-  const bytes = decodeCanonicalBase64(input.audioBase64);
   const maxBytes = options.maxBytes ?? MAX_AUDIO_BYTES;
+  const bytes = decodeCanonicalBase64(input.audioBase64, maxBytes);
   if (bytes.byteLength > maxBytes) {
     throw new AudioInputError(`Audio must be at most ${maxBytes} bytes.`);
   }

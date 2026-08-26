@@ -1,4 +1,4 @@
-import { Timestamp } from "firebase-admin/firestore";
+import { Timestamp, type Firestore } from "firebase-admin/firestore";
 import { describe, expect, it, vi } from "vitest";
 
 import type {
@@ -38,6 +38,10 @@ class FakeCollectionReference {
   orderBy(field: string, direction: string) {
     expect([field, direction]).toEqual(["updatedAt", "desc"]);
     return { get: vi.fn(async () => ({ docs: this.snapshots })) };
+  }
+
+  select(): this {
+    return this;
   }
 
   async get() {
@@ -101,17 +105,27 @@ function createFirestore(notes: unknown[] = [], audioNotes: unknown[] = []) {
   };
 }
 
+function asFirestore(fake: ReturnType<typeof createFirestore>): Firestore {
+  return fake as unknown as Firestore;
+}
+
 describe("FirestoreNoteRepository", () => {
   it("allocates ids from the compatible notes collection", async () => {
     const firestore = createFirestore();
-    const repository = new FirestoreNoteRepository(firestore, "user-1");
+    const repository = new FirestoreNoteRepository(
+      asFirestore(firestore),
+      "user-1",
+    );
 
     await expect(repository.allocateId()).resolves.toBe("allocated-note");
   });
 
   it("atomically creates compatible and audio processing records", async () => {
     const firestore = createFirestore();
-    const repository = new FirestoreNoteRepository(firestore, "user-1");
+    const repository = new FirestoreNoteRepository(
+      asFirestore(firestore),
+      "user-1",
+    );
     const input: CreateProcessingAudioNote = {
       noteId: "note-1",
       source,
@@ -147,7 +161,10 @@ describe("FirestoreNoteRepository", () => {
 
   it("atomically completes the note and derived audio metadata", async () => {
     const firestore = createFirestore();
-    const repository = new FirestoreNoteRepository(firestore, "user-1");
+    const repository = new FirestoreNoteRepository(
+      asFirestore(firestore),
+      "user-1",
+    );
     const input: CompleteAudioNote = {
       noteId: "note-1",
       source,
@@ -182,7 +199,10 @@ describe("FirestoreNoteRepository", () => {
 
   it("writes a sanitized failed state and placeholder", async () => {
     const firestore = createFirestore();
-    const repository = new FirestoreNoteRepository(firestore, "user-1");
+    const repository = new FirestoreNoteRepository(
+      asFirestore(firestore),
+      "user-1",
+    );
     const input: FailAudioNote = {
       noteId: "note-1",
       source,
@@ -234,7 +254,10 @@ describe("FirestoreNoteRepository", () => {
       ],
       [{ id: "audio" }],
     );
-    const repository = new FirestoreNoteRepository(firestore, "user-1");
+    const repository = new FirestoreNoteRepository(
+      asFirestore(firestore),
+      "user-1",
+    );
 
     await expect(repository.listNotes()).resolves.toEqual([
       {

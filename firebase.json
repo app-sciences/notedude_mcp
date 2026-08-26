@@ -1,0 +1,26 @@
+{
+  "functions": [
+    {
+      "source": ".",
+      "codebase": "notedude-mcp",
+      "runtime": "nodejs22",
+      "ignore": [
+        ".git",
+        ".github",
+        ".firebase",
+        "coverage",
+        "docs",
+        "firebase-debug.log",
+        "test",
+        "**/*.local"
+      ],
+      "predeploy": ["npm --prefix \"$RESOURCE_DIR\" run check"]
+    }
+  ],
+  "emulators": {
+    "functions": { "port": 5001 },
+    "firestore": { "port": 8080 },
+    "storage": { "port": 9199 },
+    "ui": { "enabled": true, "port": 4000 }
+  }
+}

@@ -3,12 +3,17 @@ import { timingSafeEqual } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import type { RequestHandler } from "express";
+import type { Request, Response } from "express";
 
 export interface McpHttpHandlerOptions {
   authToken: string;
   createServer: () => McpServer;
 }
+
+export type McpHttpHandler = (
+  request: Request,
+  response: Response,
+) => Promise<void>;
 
 function isAuthorized(
   header: string | undefined,
@@ -25,7 +30,7 @@ function isAuthorized(
 
 export function createMcpHttpHandler(
   options: McpHttpHandlerOptions,
-): RequestHandler {
+): McpHttpHandler {
   if (options.authToken === "") throw new Error("MCP auth token is required.");
 
   return async (request, response) => {
