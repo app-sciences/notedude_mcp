@@ -5,7 +5,11 @@ import {
 } from "../domain/audio-input.js";
 import {
   hasExactTag,
+  NoteInputError,
+  NoteNotFoundError,
   toNoteView,
+  validateNoteContent,
+  validateNoteId,
   type NoteRecord,
   type NoteView,
 } from "../domain/note.js";
@@ -13,6 +17,7 @@ import type {
   AiProcessor,
   AudioNoteFailureStage,
   AudioSourceStore,
+  NotePatch,
   NoteRepository,
   StoredAudioSource,
 } from "./ports.js";
@@ -37,6 +42,20 @@ export interface ListNotesInput {
 
 export interface ListNotesByTagInput extends ListNotesInput {
   tag: string;
+}
+
+export interface SaveNoteInput {
+  id: string;
+  content: string;
+  pinned?: boolean;
+  tagPinned?: boolean;
+}
+
+export interface UpdateNoteInput {
+  id: string;
+  content?: string;
+  pinned?: boolean;
+  tagPinned?: boolean;
 }
 
 export class AudioNoteProcessingError extends Error {
@@ -206,6 +225,51 @@ export class NoteDudeService {
         hasExactTag(note.content, "#tasks-today") &&
         !hasExactTag(note.content, "#tasks-done"),
     });
+  }
+
+  async saveNote(input: SaveNoteInput): Promise<NoteView> {
+    const id = validateNoteId(input.id);
+    await this.#repository.saveNote({
+      id,
+      content: validateNoteContent(input.content),
+      pinned: input.pinned ?? false,
+      tagPinned: input.tagPinned ?? false,
+      now: this.#now(),
+    });
+    return this.#requireNote(id);
+  }
+
+  async updateNote(input: UpdateNoteInput): Promise<NoteView> {
+    const id = validateNoteId(input.id);
+    const patch: NotePatch = {
+      ...(input.content === undefined
+        ? {}
+        : { content: validateNoteContent(input.content) }),
+      ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
+      ...(input.tagPinned === undefined ? {} : { tagPinned: input.tagPinned }),
+    };
+    if (Object.keys(patch).length === 0) {
+      throw new NoteInputError(
+        "Provide at least one of content, pinned or tag_pinned.",
+      );
+    }
+    if (!(await this.#repository.updateNote(id, patch))) {
+      throw new NoteNotFoundError(id);
+    }
+    return this.#requireNote(id);
+  }
+
+  async deleteNote(input: { id: string }): Promise<void> {
+    const id = validateNoteId(input.id);
+    if (!(await this.#repository.deleteNote(id))) {
+      throw new NoteNotFoundError(id);
+    }
+  }
+
+  async #requireNote(id: string): Promise<NoteView> {
+    const note = await this.#repository.getNote(id);
+    if (!note) throw new NoteNotFoundError(id);
+    return toNoteView(note);
   }
 
   async #recordFailure(

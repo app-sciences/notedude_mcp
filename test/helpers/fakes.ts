@@ -5,6 +5,8 @@ import type {
   CreateProcessingAudioNote,
   FailAudioNote,
   NoteRepository,
+  NotePatch,
+  SaveNote,
   StoredAudioSource,
 } from "../../src/application/ports.js";
 import type { NoteRecord } from "../../src/domain/note.js";
@@ -117,5 +119,37 @@ export class FakeNoteRepository implements NoteRepository {
 
   async listNotes(): Promise<NoteRecord[]> {
     return this.notes.map((note) => ({ ...note }));
+  }
+
+  async getNote(id: string): Promise<NoteRecord | undefined> {
+    const found = this.notes.find((note) => note.id === id);
+    return found && { ...found };
+  }
+
+  async saveNote(input: SaveNote): Promise<void> {
+    const existing = this.notes.find((note) => note.id === input.id);
+    const record: NoteRecord = {
+      id: input.id,
+      content: input.content,
+      pinned: input.pinned,
+      tagPinned: input.tagPinned,
+      createdAt: existing?.createdAt ?? input.now,
+      updatedAt: input.now,
+      hasAudio: existing?.hasAudio ?? false,
+    };
+    this.notes = [...this.notes.filter((note) => note.id !== input.id), record];
+  }
+
+  async updateNote(id: string, patch: NotePatch): Promise<boolean> {
+    const existing = this.notes.find((note) => note.id === id);
+    if (!existing) return false;
+    Object.assign(existing, patch, { updatedAt: existing.updatedAt + 1 });
+    return true;
+  }
+
+  async deleteNote(id: string): Promise<boolean> {
+    const before = this.notes.length;
+    this.notes = this.notes.filter((note) => note.id !== id);
+    return this.notes.length < before;
   }
 }

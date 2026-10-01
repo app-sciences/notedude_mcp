@@ -109,6 +109,23 @@ Returns unarchived notes with the exact `#tasks-today` tag, newest-updated first
 only the bounded `limit`. Notes tagged `#tasks-done` are excluded defensively even if malformed
 legacy data contains both task tags.
 
+### `save_note`, `update_note`, `delete_note`
+
+Issue: [#3](https://github.com/appsciences/notedude_mcp/issues/3). These let the NoteDude
+artifact run every note operation through this service.
+
+- `save_note` (`id`, `content`, optional `pinned`, `tag_pinned`) creates the note or fully
+  replaces it under the caller-supplied id. Omitted flags reset to `false`; an existing
+  `createdAt` is kept. Returns the stored note.
+- `update_note` (`id`, optional `content`, `pinned`, `tag_pinned`) changes only the supplied
+  fields; at least one is required. A missing note is a tool error and nothing is written.
+- `delete_note` (`id`) permanently deletes the note and its `audioNotes` metadata record. The
+  preserved source audio object is retained. A missing note is a tool error.
+
+Ids must be 1-1500 characters, not `.` or `..`, and contain no `/`. Content is at most
+100,000 characters and may be empty. `list_notes` with `include_archived` already returns
+full content, pin flags and timestamps for every note, archived included.
+
 ## Persistence model
 
 `users/{uid}/notes/{noteId}` remains compatible with NoteDude:

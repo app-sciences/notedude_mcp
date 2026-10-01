@@ -50,16 +50,19 @@ describe("NoteDude MCP server", () => {
     return { client, repository };
   }
 
-  it("advertises exactly the four specified tools", async () => {
+  it("advertises exactly the specified tools", async () => {
     const { client } = await connect();
 
     const result = await client.listTools();
 
     expect(result.tools.map(({ name }) => name).sort()).toEqual([
       "create_audio_note",
+      "delete_note",
       "list_notes",
       "list_notes_by_tag",
       "list_tasks_due_today",
+      "save_note",
+      "update_note",
     ]);
   });
 
@@ -123,5 +126,97 @@ describe("NoteDude MCP server", () => {
         text: expect.stringMatching(/base64/i),
       }),
     ]);
+  });
+
+  it("saves, updates, lists and deletes a note", async () => {
+    const { client } = await connect();
+
+    const saved = await client.callTool({
+      name: "save_note",
+      arguments: { id: "app-note", content: "Hello #work" },
+    });
+    expect(saved.isError).not.toBe(true);
+    expect(saved.structuredContent).toMatchObject({
+      note: { id: "app-note", pinned: false, tag_pinned: false },
+    });
+
+    const updated = await client.callTool({
+      name: "update_note",
+      arguments: { id: "app-note", pinned: true, tag_pinned: true },
+    });
+    expect(updated.structuredContent).toMatchObject({
+      note: { content: "Hello #work", pinned: true, tag_pinned: true },
+    });
+
+    const listed = await client.callTool({
+      name: "list_notes",
+      arguments: {},
+    });
+    expect(listed.structuredContent).toMatchObject({
+      notes: expect.arrayContaining([
+        expect.objectContaining({ id: "app-note", pinned: true }),
+      ]),
+    });
+
+    const deleted = await client.callTool({
+      name: "delete_note",
+      arguments: { id: "app-note" },
+    });
+    expect(deleted.structuredContent).toEqual({
+      id: "app-note",
+      deleted: true,
+    });
+  });
+
+  it("lists archived notes with full fields when asked", async () => {
+    const { client } = await connect();
+    await client.callTool({
+      name: "save_note",
+      arguments: { id: "old", content: "Done #archived" },
+    });
+
+    const result = await client.callTool({
+      name: "list_notes",
+      arguments: { include_archived: true },
+    });
+
+    expect(result.structuredContent).toMatchObject({
+      notes: expect.arrayContaining([
+        expect.objectContaining({
+          id: "old",
+          content: "Done #archived",
+          tag_pinned: false,
+          created_at: expect.any(String),
+          updated_at: expect.any(String),
+        }),
+      ]),
+    });
+  });
+
+  it("reports missing notes and invalid input as tool errors", async () => {
+    const { client } = await connect();
+
+    const missing = await client.callTool({
+      name: "update_note",
+      arguments: { id: "nope", pinned: true },
+    });
+    const noFields = await client.callTool({
+      name: "update_note",
+      arguments: { id: "nope" },
+    });
+    const badId = await client.callTool({
+      name: "delete_note",
+      arguments: { id: "a/b" },
+    });
+
+    expect(missing.isError).toBe(true);
+    expect(missing.content).toEqual([
+      expect.objectContaining({ text: expect.stringMatching(/not found/i) }),
+    ]);
+    expect(noFields.isError).toBe(true);
+    expect(noFields.content).toEqual([
+      expect.objectContaining({ text: expect.stringMatching(/at least one/i) }),
+    ]);
+    expect(badId.isError).toBe(true);
   });
 });

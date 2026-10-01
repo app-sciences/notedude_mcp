@@ -58,3 +58,44 @@ export function buildNoteContent(
   if (normalizedBody === "") return tags.join(" ");
   return `${normalizedBody}\n\n${tags.join(" ")}`;
 }
+
+export const MAX_NOTE_CONTENT_LENGTH = 100_000;
+export const MAX_NOTE_ID_LENGTH = 1500;
+
+export class NoteInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NoteInputError";
+  }
+}
+
+export class NoteNotFoundError extends Error {
+  constructor(readonly noteId: string) {
+    super(`Note ${noteId} was not found.`);
+    this.name = "NoteNotFoundError";
+  }
+}
+
+export function validateNoteId(id: string): string {
+  if (
+    id === "" ||
+    id === "." ||
+    id === ".." ||
+    id.includes("/") ||
+    id.length > MAX_NOTE_ID_LENGTH
+  ) {
+    throw new NoteInputError(
+      `id must be 1-${MAX_NOTE_ID_LENGTH} characters, not "." or "..", and must not contain "/".`,
+    );
+  }
+  return id;
+}
+
+export function validateNoteContent(content: string): string {
+  if (content.length > MAX_NOTE_CONTENT_LENGTH) {
+    throw new NoteInputError(
+      `content must be at most ${MAX_NOTE_CONTENT_LENGTH} characters.`,
+    );
+  }
+  return content;
+}

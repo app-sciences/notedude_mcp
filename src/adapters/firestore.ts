@@ -3,14 +3,15 @@ import {
   Timestamp,
   type DocumentData,
   type Firestore,
-  type QueryDocumentSnapshot,
 } from "firebase-admin/firestore";
 
 import type {
   CompleteAudioNote,
   CreateProcessingAudioNote,
   FailAudioNote,
+  NotePatch,
   NoteRepository,
+  SaveNote,
 } from "../application/ports.js";
 import { buildNoteContent, type NoteRecord } from "../domain/note.js";
 
@@ -22,10 +23,10 @@ function asMilliseconds(value: unknown): number {
 }
 
 function noteFromSnapshot(
-  snapshot: QueryDocumentSnapshot<DocumentData>,
+  snapshot: { id: string; data(): DocumentData | undefined },
   audioNoteIds: ReadonlySet<string>,
 ): NoteRecord {
-  const data = snapshot.data();
+  const data = snapshot.data() ?? {};
   return {
     id: snapshot.id,
     content: typeof data.content === "string" ? data.content : "",
@@ -142,6 +143,55 @@ export class FirestoreNoteRepository implements NoteRepository {
     return notesSnapshot.docs.map((snapshot) =>
       noteFromSnapshot(snapshot, audioNoteIds),
     );
+  }
+
+  async getNote(id: string): Promise<NoteRecord | undefined> {
+    const [note, audio] = await Promise.all([
+      this.#notes().doc(id).get(),
+      this.#audioNotes().doc(id).get(),
+    ]);
+    if (!note.exists) return undefined;
+    return noteFromSnapshot(note, new Set(audio.exists ? [id] : []));
+  }
+
+  async saveNote(input: SaveNote): Promise<void> {
+    const reference = this.#notes().doc(input.id);
+    await this.firestore.runTransaction(async (transaction) => {
+      const existing = await transaction.get(reference);
+      const createdAt = existing.exists
+        ? asMilliseconds(existing.data()?.createdAt) || input.now
+        : input.now;
+      transaction.set(reference, {
+        content: input.content,
+        pinned: input.pinned,
+        tagPinned: input.tagPinned,
+        createdAt,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
+  async updateNote(id: string, patch: NotePatch): Promise<boolean> {
+    const reference = this.#notes().doc(id);
+    return this.firestore.runTransaction(async (transaction) => {
+      if (!(await transaction.get(reference)).exists) return false;
+      transaction.update(reference, {
+        ...patch,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      return true;
+    });
+  }
+
+  async deleteNote(id: string): Promise<boolean> {
+    const reference = this.#notes().doc(id);
+    return this.firestore.runTransaction(async (transaction) => {
+      if (!(await transaction.get(reference)).exists) return false;
+      transaction.delete(reference);
+      // Metadata only: the preserved source audio object is never deleted here.
+      transaction.delete(this.#audioNotes().doc(id));
+      return true;
+    });
   }
 
   #notes() {

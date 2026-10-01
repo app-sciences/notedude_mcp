@@ -63,10 +63,30 @@ export interface FailAudioNote {
   failedAt: number;
 }
 
+export interface SaveNote {
+  id: string;
+  content: string;
+  pinned: boolean;
+  tagPinned: boolean;
+  /** Used as createdAt only when the note does not already exist. */
+  now: number;
+}
+
+export type NotePatch = Partial<
+  Pick<NoteRecord, "content" | "pinned" | "tagPinned">
+>;
+
 export interface NoteRepository {
   allocateId(): Promise<string>;
   createProcessingAudioNote(input: CreateProcessingAudioNote): Promise<void>;
   completeAudioNote(input: CompleteAudioNote): Promise<void>;
   failAudioNote(input: FailAudioNote): Promise<void>;
   listNotes(): Promise<NoteRecord[]>;
+  getNote(id: string): Promise<NoteRecord | undefined>;
+  /** Creates the note or fully replaces it, keeping an existing createdAt. */
+  saveNote(input: SaveNote): Promise<void>;
+  /** Returns false, writing nothing, when the note does not exist. */
+  updateNote(id: string, patch: NotePatch): Promise<boolean>;
+  /** Removes the note and its audio metadata; false when the note is absent. */
+  deleteNote(id: string): Promise<boolean>;
 }

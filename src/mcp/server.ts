@@ -6,7 +6,11 @@ import {
   type NoteDudeService,
 } from "../application/notedude-service.js";
 import { AudioInputError } from "../domain/audio-input.js";
-import type { NoteView } from "../domain/note.js";
+import {
+  NoteInputError,
+  NoteNotFoundError,
+  type NoteView,
+} from "../domain/note.js";
 
 const noteOutputSchema = z.object({
   id: z.string(),
@@ -55,7 +59,9 @@ function successResult(structuredContent: Record<string, unknown>) {
 function errorResult(error: unknown) {
   const text =
     error instanceof AudioInputError ||
-    error instanceof AudioNoteProcessingError
+    error instanceof AudioNoteProcessingError ||
+    error instanceof NoteInputError ||
+    error instanceof NoteNotFoundError
       ? error.message
       : "The NoteDude operation failed.";
   return {
@@ -176,6 +182,92 @@ export function createNoteDudeMcpServer(service: NoteDudeService): McpServer {
       try {
         const notes = await service.listTasksDueToday({ limit });
         return successResult({ notes: notes.map(serializeNote) });
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  const noteIdField = z
+    .string()
+    .min(1)
+    .max(1500)
+    .describe("NoteDude note id (Firestore document id)");
+
+  server.registerTool(
+    "save_note",
+    {
+      title: "Save note",
+      description:
+        "Create a note, or fully replace the note, under the supplied id. Omitted pinned flags reset to false.",
+      inputSchema: {
+        id: noteIdField,
+        content: z.string().max(100_000).describe("Full note content"),
+        pinned: z.boolean().optional(),
+        tag_pinned: z.boolean().optional(),
+      },
+      outputSchema: { note: noteOutputSchema },
+      annotations: { idempotentHint: true, destructiveHint: true },
+    },
+    async ({ id, content, pinned, tag_pinned }) => {
+      try {
+        const note = await service.saveNote({
+          id,
+          content,
+          ...(pinned === undefined ? {} : { pinned }),
+          ...(tag_pinned === undefined ? {} : { tagPinned: tag_pinned }),
+        });
+        return successResult({ note: serializeNote(note) });
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "update_note",
+    {
+      title: "Update note",
+      description:
+        "Change only the supplied fields of an existing note. At least one of content, pinned or tag_pinned is required.",
+      inputSchema: {
+        id: noteIdField,
+        content: z.string().max(100_000).optional(),
+        pinned: z.boolean().optional(),
+        tag_pinned: z.boolean().optional(),
+      },
+      outputSchema: { note: noteOutputSchema },
+      annotations: { idempotentHint: true, destructiveHint: false },
+    },
+    async ({ id, content, pinned, tag_pinned }) => {
+      try {
+        const note = await service.updateNote({
+          id,
+          ...(content === undefined ? {} : { content }),
+          ...(pinned === undefined ? {} : { pinned }),
+          ...(tag_pinned === undefined ? {} : { tagPinned: tag_pinned }),
+        });
+        return successResult({ note: serializeNote(note) });
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "delete_note",
+    {
+      title: "Delete note",
+      description:
+        "Permanently delete a note and its audio metadata. Preserved source audio is retained. Use update_note with #archived to archive instead.",
+      inputSchema: { id: noteIdField },
+      outputSchema: { id: z.string(), deleted: z.literal(true) },
+      annotations: { destructiveHint: true },
+    },
+    async ({ id }) => {
+      try {
+        await service.deleteNote({ id });
+        return successResult({ id, deleted: true });
       } catch (error) {
         return errorResult(error);
       }
