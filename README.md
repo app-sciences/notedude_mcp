@@ -2,12 +2,15 @@
 
 A Firebase Functions-hosted Model Context Protocol service for a single NoteDude account.
 It preserves original audio in Cloud Storage, derives a transcript and summary with OpenAI,
-and exposes four stateless Streamable HTTP tools:
+and exposes seven stateless Streamable HTTP tools:
 
 - `create_audio_note`
 - `list_notes`
 - `list_notes_by_tag`
 - `list_tasks_due_today`
+- `save_note`
+- `update_note`
+- `delete_note`
 
 The durable behavior and data contract is in
 [`docs/specs/001-notedude-mcp-service.md`](docs/specs/001-notedude-mcp-service.md).
