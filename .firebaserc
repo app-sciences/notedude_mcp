@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "notedude-mcp",
+    "testing": "notedude-mcp"
+  }
+}
