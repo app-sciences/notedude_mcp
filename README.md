@@ -51,8 +51,10 @@ configuration or tool arguments. See
 | `/mcp`                                    | The MCP endpoint (bearer token required) |
 | `DELETE /account/audio-data`              | Delete the caller's audio-derived data   |
 
-Limits: 600 MCP requests per hour and 30 audio notes per day per user, 20 MiB per audio file,
-and at most 10 function instances. Privacy details are in [`docs/privacy.md`](docs/privacy.md).
+Limits: 600 MCP requests per hour and 30 audio notes per day per user (plus a service-wide cap of
+2000 per day), 20 MiB per audio file, at most 10 function instances with concurrency 4. The
+sign-in page labels any client that is not on the trusted redirect allowlist as unverified.
+Set a spend limit on the OpenAI project as a backstop. Privacy details are in [`docs/privacy.md`](docs/privacy.md).
 
 ## Requirements
 

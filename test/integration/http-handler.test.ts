@@ -32,7 +32,15 @@ function field<T = string>(response: { body: unknown }, name: string): T {
 
 const ACCEPT = "application/json, text/event-stream";
 
-function build(options: { limits?: { mcpPerHour?: number } } = {}) {
+function build(
+  options: {
+    limits?: {
+      mcpPerHour?: number;
+      registerGlobalPerHour?: number;
+      tokenPerClientPerMinute?: number;
+    };
+  } = {},
+) {
   const store = new FakeOAuthStore();
   const identity = new FakeIdentityVerifier();
   const now = () => 1_700_000_000_000;
@@ -75,7 +83,11 @@ function build(options: { limits?: { mcpPerHour?: number } } = {}) {
       authDomain: "demo.firebaseapp.com",
       projectId: "demo",
     },
-    limits: { mcpPerHour: options.limits?.mcpPerHour ?? 600 },
+    limits: {
+      mcpPerHour: options.limits?.mcpPerHour ?? 600,
+      registerGlobalPerHour: options.limits?.registerGlobalPerHour ?? 200,
+      tokenPerClientPerMinute: options.limits?.tokenPerClientPerMinute ?? 300,
+    },
     trustProxyHops: 1,
   });
   return { app, createServer, constructed, repositoryFor, accountStore, store };
@@ -442,5 +454,140 @@ describe("DELETE /account/audio-data", () => {
     expect((await callTool(app, bob.accessToken, "list_notes")).status).toBe(
       200,
     );
+  });
+});
+
+describe("hardening", () => {
+  const untrusted = "https://example.com/cb";
+
+  async function untrustedClient(app: ReturnType<typeof build>["app"]) {
+    const registered = await request(app)
+      .post("/oauth/register")
+      .send({ client_name: "Claude", redirect_uris: [untrusted] });
+    return field(registered, "client_id");
+  }
+
+  const query = (clientId: string, redirect: string, extra = {}) => ({
+    response_type: "code",
+    client_id: clientId,
+    redirect_uri: redirect,
+    code_challenge: CHALLENGE,
+    code_challenge_method: "S256",
+    ...extra,
+  });
+
+  it("labels an untrusted client and shows where approval will send the user", async () => {
+    const { app } = build();
+    const response = await request(app)
+      .get("/oauth/authorize")
+      .query(query(await untrustedClient(app), untrusted));
+    expect(response.text).toContain("Unverified application");
+    expect(response.text).toContain("example.com");
+  });
+
+  it("does not label the allowlisted claude.ai callback as unverified", async () => {
+    const { app } = build();
+    const registered = await request(app)
+      .post("/oauth/register")
+      .send({ client_name: "Claude", redirect_uris: [REDIRECT] });
+    const response = await request(app)
+      .get("/oauth/authorize")
+      .query(query(field(registered, "client_id"), REDIRECT));
+    expect(response.text).not.toContain("Unverified application");
+    expect(response.text).toContain("claude.ai");
+  });
+
+  it("never redirects an untrusted client, even for a parameter error", async () => {
+    const { app } = build();
+    const response = await request(app)
+      .get("/oauth/authorize")
+      .query(
+        query(await untrustedClient(app), untrusted, {
+          response_type: "token",
+        }),
+      );
+    expect(response.status).toBe(400);
+    expect(response.headers.location).toBeUndefined();
+  });
+
+  it("pins the script source to the Firebase SDK path", async () => {
+    const { app } = build();
+    const response = await request(app)
+      .get("/oauth/authorize")
+      .query(query(await untrustedClient(app), untrusted));
+    const csp = response.headers["content-security-policy"] as string;
+    expect(csp).toContain("https://www.gstatic.com/firebasejs/11.10.0/");
+    expect(csp).not.toMatch(/script-src[^;]*https:\/\/www\.gstatic\.com(?!\/)/);
+  });
+
+  it("caps registrations globally, whatever the source address", async () => {
+    const { app } = build({ limits: { registerGlobalPerHour: 3 } });
+    const statuses: number[] = [];
+    for (let index = 0; index < 5; index += 1) {
+      statuses.push(
+        (
+          await request(app)
+            .post("/oauth/register")
+            .set("X-Forwarded-For", `198.51.100.${index}`)
+            .send({ redirect_uris: [REDIRECT] })
+        ).status,
+      );
+    }
+    expect(statuses).toEqual([201, 201, 201, 429, 429]);
+  });
+
+  it("rate limits the token endpoint per client", async () => {
+    const { app } = build({ limits: { tokenPerClientPerMinute: 2 } });
+    const statuses: number[] = [];
+    for (let index = 0; index < 4; index += 1) {
+      statuses.push(
+        (
+          await request(app)
+            .post("/oauth/token")
+            .set("X-Forwarded-For", `198.51.100.${index}`)
+            .type("form")
+            .send({
+              grant_type: "refresh_token",
+              client_id: "c".repeat(43),
+              refresh_token: "x",
+            })
+        ).status,
+      );
+    }
+    expect(statuses.slice(2)).toEqual([429, 429]);
+  });
+
+  it("rate limits the authorization page per address", async () => {
+    const { app } = build();
+    let last = 0;
+    for (let index = 0; index < 70; index += 1) {
+      last = (await request(app).get("/oauth/authorize")).status;
+    }
+    expect(last).toBe(429);
+  });
+
+  it("rate limits unauthenticated MCP requests per address before any lookup", async () => {
+    const { app } = build();
+    let last = 0;
+    for (let index = 0; index < 320; index += 1) {
+      last = (
+        await request(app)
+          .post("/mcp")
+          .set("Authorization", "Bearer junk")
+          .send({})
+      ).status;
+    }
+    expect(last).toBe(429);
+  });
+
+  it("returns a generic JSON error for malformed bodies, with no stack trace", async () => {
+    const { app } = build();
+    const response = await request(app)
+      .post("/oauth/register")
+      .set("Content-Type", "application/json")
+      .send("{not json");
+    expect(response.status).toBe(400);
+    expect(response.text).not.toContain("at ");
+    expect(response.body).toEqual({ error: "invalid_request" });
   });
 });

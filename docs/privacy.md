@@ -41,7 +41,8 @@ one-way hashes.
   ```
 
   This removes your stored audio files, the audio metadata and transcripts, and the notes that
-  were created from audio. Notes you wrote yourself are not touched. It also disconnects every
+  were created from audio. Notes you wrote yourself are not touched. A note that started as an
+  audio note is still deleted if you edited it afterwards. It also disconnects every
   app you connected. This is deliberately an HTTP request and not an assistant tool, so an
   assistant cannot be tricked into running it by text inside a note.
 
@@ -52,4 +53,4 @@ one-way hashes.
 ## Limits
 
 To protect against abuse and cost, each account is limited to 600 requests per hour and 30 audio
-notes per day, and audio files are limited to 20 MiB.
+notes per day (with a service-wide daily cap as well), and audio files are limited to 20 MiB.

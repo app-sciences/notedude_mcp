@@ -168,6 +168,44 @@ in the same project.
 are stored under the user's uid, and audio is sent to OpenAI for transcription and the transcript
 for summarization. It also states retention and how a user deletes their audio data.
 
+## Abuse resistance
+
+Added after the security review of this change.
+
+- **Impersonation.** Registration is open, so a client name proves nothing. The sign-in page
+  always shows the host the user will be sent to, and shows an "Unverified application" warning
+  unless the redirect URI exactly matches an entry in the trusted allowlist (by default
+  `https://claude.ai/api/mcp/auth_callback`). `client_name` may not contain control, format
+  (zero-width or bidi override) or line-separator characters.
+- **No open redirect.** Authorization errors are returned by redirect only to trusted redirect
+  URIs. For every other client the service renders an error page.
+- **Limits.** Besides the per-address limits: registration is capped globally (200 per hour),
+  token requests are capped per client (300 per minute), the authorization page is limited per
+  address, and unauthenticated `/mcp` requests are limited per address before any token lookup.
+  `create_audio_note` has a global daily circuit breaker (2000) in addition to the per-user
+  quota. The function runs with `concurrency: 4` to bound memory use by large audio requests.
+- **Errors.** A final error handler returns generic JSON, and the app runs in production mode so
+  no stack trace can reach a caller.
+- **Logging.** Authorization-code reuse, refresh-token reuse and bulk revocation are logged as
+  security events. Events never contain codes, tokens or note content.
+- The sign-in page's `script-src` is pinned to the Firebase SDK path, and `client_id` values that
+  are not 43 url-safe characters are rejected before any database lookup.
+
+### Known limitations
+
+- Per-address limits depend on `TRUST_PROXY_HOPS`. If the function is reachable directly (it must
+  be public for Hosting rewrites), a caller can vary `X-Forwarded-For`. The global ceilings above
+  bound the damage. Verify the hop count after the first deployment.
+- `oauthClients` and `oauthGrants` have no TTL. Grants live as long as the refresh chain, and a
+  TTL would break active connections. Growth is bounded by the global registration cap.
+- Any valid Firebase ID token from the project can mint a grant. The `Origin` check stops browser
+  CSRF only. A stolen ID token younger than five minutes is enough.
+- A refresh token is consumed before its client check, so a mismatched client can burn it. This
+  only forces a new sign-in.
+- Revoking a user's grants can miss a grant created in the same instant by a concurrent sign-in.
+- Accounts are limited by quota but not by age or verified email, so many accounts multiply the
+  per-user quota. The global breaker and an OpenAI project spend limit are the backstop; set one.
+
 ## Test contract
 
 Written before implementation:

@@ -16,6 +16,7 @@ export interface OAuthRouterOptions {
   limiter: RateLimiter;
   firebaseWebConfig: FirebaseWebConfig;
   baseUrl: string;
+  limits: { registerGlobalPerHour: number; tokenPerClientPerMinute: number };
 }
 
 const MINUTE = 60_000;
@@ -76,9 +77,28 @@ export function createOAuthRouter(options: OAuthRouterOptions): Router {
     },
   );
 
+  const limitGlobal =
+    (name: string, max: number, windowMs: number) =>
+    async (
+      _request: Request,
+      response: Response,
+      next: express.NextFunction,
+    ) => {
+      const result = await limiter.check(`${name}:global`, max, windowMs);
+      if (result.allowed) {
+        next();
+        return;
+      }
+      response
+        .set("Retry-After", String(result.retryAfterSeconds))
+        .status(429)
+        .json({ error: "rate_limited" });
+    };
+
   router.post(
     "/oauth/register",
     limit("register", 20, 60 * MINUTE),
+    limitGlobal("register", options.limits.registerGlobalPerHour, 60 * MINUTE),
     express.json({ limit: "16kb" }),
     async (request, response) => {
       try {
@@ -92,49 +112,55 @@ export function createOAuthRouter(options: OAuthRouterOptions): Router {
     },
   );
 
-  router.get("/oauth/authorize", async (request, response) => {
-    const params = stringParams(request.query);
-    response.set({
-      "Cache-Control": "no-store",
-      "Referrer-Policy": "no-referrer",
-      "X-Frame-Options": "DENY",
-    });
-    try {
-      const validated = await oauth.validateAuthorizeRequest(params);
-      const nonce = randomBytes(16).toString("base64url");
-      response
-        .set(
-          "Content-Security-Policy",
-          contentSecurityPolicy(nonce, firebaseWebConfig),
-        )
-        .type("html")
-        .send(
-          renderAuthorizePage({
-            clientName: validated.client.clientName,
-            params,
-            config: firebaseWebConfig,
-            nonce,
-          }),
-        );
-    } catch (error) {
-      if (error instanceof OAuthError && error.redirectable) {
-        const target = new URL(params.redirect_uri ?? "");
-        target.searchParams.set("error", error.code);
-        target.searchParams.set("error_description", error.message);
-        if (params.state) target.searchParams.set("state", params.state);
-        response.redirect(302, target.toString());
-        return;
+  router.get(
+    "/oauth/authorize",
+    limit("authorize-page", 60, MINUTE),
+    async (request, response) => {
+      const params = stringParams(request.query);
+      response.set({
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        "X-Frame-Options": "DENY",
+      });
+      try {
+        const validated = await oauth.validateAuthorizeRequest(params);
+        const nonce = randomBytes(16).toString("base64url");
+        response
+          .set(
+            "Content-Security-Policy",
+            contentSecurityPolicy(nonce, firebaseWebConfig),
+          )
+          .type("html")
+          .send(
+            renderAuthorizePage({
+              clientName: validated.client.clientName,
+              redirectHost: new URL(validated.redirectUri).host,
+              trusted: validated.trusted,
+              params,
+              config: firebaseWebConfig,
+              nonce,
+            }),
+          );
+      } catch (error) {
+        if (error instanceof OAuthError && error.redirectable) {
+          const target = new URL(params.redirect_uri ?? "");
+          target.searchParams.set("error", error.code);
+          target.searchParams.set("error_description", error.message);
+          if (params.state) target.searchParams.set("state", params.state);
+          response.redirect(302, target.toString());
+          return;
+        }
+        response
+          .status(400)
+          .type("html")
+          .send(
+            renderErrorPage(
+              error instanceof OAuthError ? error.message : "Invalid request.",
+            ),
+          );
       }
-      response
-        .status(400)
-        .type("html")
-        .send(
-          renderErrorPage(
-            error instanceof OAuthError ? error.message : "Invalid request.",
-          ),
-        );
-    }
-  });
+    },
+  );
 
   router.post(
     "/oauth/authorize/complete",
@@ -166,8 +192,23 @@ export function createOAuthRouter(options: OAuthRouterOptions): Router {
     express.urlencoded({ extended: false, limit: "16kb" }),
     async (request, response) => {
       response.set({ "Cache-Control": "no-store", Pragma: "no-cache" });
+      const form = stringParams(request.body);
+      if (form.client_id) {
+        const perClient = await limiter.check(
+          `token-client:${form.client_id}`,
+          options.limits.tokenPerClientPerMinute,
+          MINUTE,
+        );
+        if (!perClient.allowed) {
+          response
+            .set("Retry-After", String(perClient.retryAfterSeconds))
+            .status(429)
+            .json({ error: "rate_limited" });
+          return;
+        }
+      }
       try {
-        response.json(await oauth.exchangeToken(stringParams(request.body)));
+        response.json(await oauth.exchangeToken(form));
       } catch (error) {
         sendOAuthError(response, error);
       }

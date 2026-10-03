@@ -15,7 +15,11 @@ export interface AppDependencies {
   accountData: AccountDataService;
   firebaseWebConfig: FirebaseWebConfig;
   baseUrl?: string;
-  limits: { mcpPerHour: number };
+  limits: {
+    mcpPerHour: number;
+    registerGlobalPerHour: number;
+    tokenPerClientPerMinute: number;
+  };
   trustProxyHops: number;
 }
 
@@ -25,6 +29,8 @@ export function createApp(dependencies: AppDependencies): Express {
   const { oauth, limiter } = dependencies;
   const app = express();
   app.disable("x-powered-by");
+  // Express prints stack traces outside production; never let that reach a caller.
+  app.set("env", "production");
   app.set("trust proxy", dependencies.trustProxyHops);
 
   app.use(
@@ -33,6 +39,10 @@ export function createApp(dependencies: AppDependencies): Express {
       limiter,
       firebaseWebConfig: dependencies.firebaseWebConfig,
       baseUrl: dependencies.baseUrl ?? new URL(oauth.resource).origin,
+      limits: {
+        registerGlobalPerHour: dependencies.limits.registerGlobalPerHour,
+        tokenPerClientPerMinute: dependencies.limits.tokenPerClientPerMinute,
+      },
     }),
   );
 
@@ -71,6 +81,29 @@ export function createApp(dependencies: AppDependencies): Express {
       } catch {
         response.status(500).json({ error: "deletion_failed" });
       }
+    },
+  );
+
+  app.use(
+    (
+      error: unknown,
+      _request: express.Request,
+      response: express.Response,
+      next: express.NextFunction,
+    ) => {
+      if (response.headersSent) {
+        next(error);
+        return;
+      }
+      const status =
+        typeof error === "object" && error !== null && "status" in error
+          ? Number((error).status)
+          : 500;
+      if (status >= 400 && status < 500) {
+        response.status(status).json({ error: "invalid_request" });
+        return;
+      }
+      response.status(500).json({ error: "server_error" });
     },
   );
 

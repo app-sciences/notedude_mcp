@@ -45,3 +45,30 @@ export class RateLimitError extends Error {
     this.name = "RateLimitError";
   }
 }
+
+const DAY_MS = 86_400_000;
+
+/**
+ * Gate for `create_audio_note`: a per-user daily quota plus a global circuit breaker that
+ * bounds total transcription spend regardless of how many accounts exist.
+ */
+export function createAudioNoteGate(
+  limiter: RateLimiter,
+  uid: string,
+  limits: { perUserPerDay: number; globalPerDay: number },
+): () => Promise<void> {
+  return async () => {
+    const user = await limiter.check(
+      `audio:${uid}`,
+      limits.perUserPerDay,
+      DAY_MS,
+    );
+    if (!user.allowed) throw new RateLimitError(user.retryAfterSeconds);
+    const global = await limiter.check(
+      "audio:global",
+      limits.globalPerDay,
+      DAY_MS,
+    );
+    if (!global.allowed) throw new RateLimitError(global.retryAfterSeconds);
+  };
+}

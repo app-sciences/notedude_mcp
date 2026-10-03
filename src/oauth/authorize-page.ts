@@ -21,7 +21,7 @@ export function contentSecurityPolicy(
 ): string {
   return [
     "default-src 'none'",
-    `script-src 'nonce-${nonce}' https://www.gstatic.com`,
+    `script-src 'nonce-${nonce}' ${FIREBASE_SDK}/`,
     `style-src 'nonce-${nonce}'`,
     "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com",
     `frame-src https://${config.authDomain} https://accounts.google.com`,
@@ -38,6 +38,8 @@ export function renderErrorPage(message: string): string {
 
 export function renderAuthorizePage(input: {
   clientName: string;
+  redirectHost: string;
+  trusted: boolean;
   params: Record<string, string>;
   config: FirebaseWebConfig;
   nonce: string;
@@ -53,13 +55,15 @@ export function renderAuthorizePage(input: {
 <style nonce="${input.nonce}">
 body{font-family:system-ui,sans-serif;max-width:28rem;margin:4rem auto;padding:0 1rem}
 button{font:inherit;padding:.6rem 1rem;margin-right:.5rem}
-#error{color:#b00020}
+#error,#unverified{color:#b00020}
 </style>
 </head>
 <body>
 <main id="app" data-params="${params}" data-config="${config}">
 <h1>Connect to NoteDude</h1>
 <p><strong>${escapeHtml(input.clientName)}</strong> wants to read your notes and add audio notes. Only continue if you started this from an app you trust.</p>
+${input.trusted ? "" : '<p id="unverified"><strong>Unverified application.</strong> Anyone can register an app under any name. Do not continue unless you recognize the address below.</p>'}
+<p>After you approve, you will be sent to <strong>${escapeHtml(input.redirectHost)}</strong>.</p>
 <button id="approve" type="button">Sign in with Google and allow</button>
 <button id="deny" type="button">Cancel</button>
 <p id="error" role="alert"></p>

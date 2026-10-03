@@ -39,11 +39,28 @@ export class OAuthError extends Error {
   }
 }
 
+export type SecurityEvent =
+  | { type: "authorization_code_reuse"; grantId: string }
+  | { type: "refresh_token_reuse"; grantId: string }
+  | { type: "user_grants_revoked"; uid: string };
+
+/** Redirect URIs of clients the deployment trusts. Everything else is shown as unverified. */
+export const DEFAULT_TRUSTED_REDIRECT_URIS = [
+  "https://claude.ai/api/mcp/auth_callback",
+];
+
+const CLIENT_ID_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+// Control, format (zero-width and bidi overrides) and line/paragraph separator characters.
+const FORBIDDEN_NAME_CHARACTERS = /[\p{C}\p{Zl}\p{Zp}]/u;
+
 export interface OAuthServiceOptions {
   baseUrl: string;
   store: OAuthStore;
   identity: IdentityVerifier;
   now?: () => number;
+  trustedRedirectUris?: readonly string[];
+  /** Receives security-relevant events. Never includes secrets. */
+  onSecurityEvent?: (event: SecurityEvent) => void;
 }
 
 export interface RegisteredClient {
@@ -65,6 +82,7 @@ export interface TokenResponse {
 
 export interface ValidatedAuthorizeRequest {
   client: OAuthClient;
+  trusted: boolean;
   redirectUri: string;
   codeChallenge: string;
   resource?: string;
@@ -78,6 +96,8 @@ export class OAuthService {
   readonly #store: OAuthStore;
   readonly #identity: IdentityVerifier;
   readonly #now: () => number;
+  readonly #trusted: ReadonlySet<string>;
+  readonly #onSecurityEvent: (event: SecurityEvent) => void;
 
   constructor(options: OAuthServiceOptions) {
     const base = new URL(options.baseUrl);
@@ -89,6 +109,10 @@ export class OAuthService {
     this.#store = options.store;
     this.#identity = options.identity;
     this.#now = options.now ?? Date.now;
+    this.#trusted = new Set(
+      options.trustedRedirectUris ?? DEFAULT_TRUSTED_REDIRECT_URIS,
+    );
+    this.#onSecurityEvent = options.onSecurityEvent ?? (() => {});
   }
 
   get resource(): string {
@@ -154,6 +178,12 @@ export class OAuthService {
         );
       }
     }
+    if (FORBIDDEN_NAME_CHARACTERS.test(name)) {
+      throw new OAuthError(
+        "invalid_client_metadata",
+        "client_name contains unsupported characters.",
+      );
+    }
     const clientName = name.trim() || "MCP client";
     const client: OAuthClient = {
       clientId: generateToken(),
@@ -179,9 +209,7 @@ export class OAuthService {
   async validateAuthorizeRequest(
     params: Params,
   ): Promise<ValidatedAuthorizeRequest & { client: OAuthClient }> {
-    const client = params.client_id
-      ? await this.#store.getClient(params.client_id)
-      : undefined;
+    const client = await this.#findClient(params.client_id);
     if (!client) {
       throw new OAuthError("invalid_request", "Unknown client_id.");
     }
@@ -192,8 +220,11 @@ export class OAuthService {
         "redirect_uri is not registered for this client.",
       );
     }
+    // Errors are returned to the client by redirect only when the redirect URI is trusted;
+    // otherwise an open registration would turn this endpoint into an open redirector.
+    const trusted = this.#trusted.has(redirectUri);
     const fail = (code: OAuthErrorCode, description: string) =>
-      new OAuthError(code, description, 400, true);
+      new OAuthError(code, description, 400, trusted);
 
     if (params.response_type !== "code") {
       throw fail("unsupported_response_type", "response_type must be code.");
@@ -209,6 +240,7 @@ export class OAuthService {
     }
     return {
       client,
+      trusted,
       redirectUri,
       codeChallenge: params.code_challenge,
       ...(params.resource !== undefined ? { resource: params.resource } : {}),
@@ -295,6 +327,12 @@ export class OAuthService {
 
   async revokeAllForUser(uid: string): Promise<void> {
     await this.#store.revokeGrantsForUser(uid, this.#now());
+    this.#onSecurityEvent({ type: "user_grants_revoked", uid });
+  }
+
+  async #findClient(clientId: string | undefined) {
+    if (!clientId || !CLIENT_ID_PATTERN.test(clientId)) return undefined;
+    return this.#store.getClient(clientId);
   }
 
   async #exchangeCode(params: Params): Promise<TokenResponse> {
@@ -305,7 +343,7 @@ export class OAuthService {
         "client_id, code, redirect_uri and code_verifier are required.",
       );
     }
-    const client = await this.#store.getClient(client_id);
+    const client = await this.#findClient(client_id);
     if (!client) throw new OAuthError("invalid_client", "Unknown client.", 401);
 
     const consumed = await this.#store.consumeCode(
@@ -314,6 +352,10 @@ export class OAuthService {
     );
     if (consumed.status === "reused") {
       await this.#store.revokeGrant(consumed.grantId, this.#now());
+      this.#onSecurityEvent({
+        type: "authorization_code_reuse",
+        grantId: consumed.grantId,
+      });
     }
     if (consumed.status !== "ok") {
       throw new OAuthError(
@@ -345,7 +387,7 @@ export class OAuthService {
         "client_id and refresh_token are required.",
       );
     }
-    const client = await this.#store.getClient(client_id);
+    const client = await this.#findClient(client_id);
     if (!client) throw new OAuthError("invalid_client", "Unknown client.", 401);
 
     const rotated = await this.#store.rotateRefreshToken(
@@ -354,6 +396,10 @@ export class OAuthService {
     );
     if (rotated.status === "reused") {
       await this.#store.revokeGrant(rotated.grantId, this.#now());
+      this.#onSecurityEvent({
+        type: "refresh_token_reuse",
+        grantId: rotated.grantId,
+      });
     }
     if (rotated.status !== "ok") {
       throw new OAuthError("invalid_grant", "The refresh token is invalid.");

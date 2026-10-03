@@ -7,6 +7,7 @@ import type { OAuthService } from "../oauth/service.js";
 import type { RateLimiter } from "../rate-limit.js";
 
 const HOUR = 3_600_000;
+const MINUTE = 60_000;
 
 /** Verifies the bearer token and exposes the user it belongs to as `response.locals.uid`. */
 export function createBearerAuth(options: {
@@ -15,6 +16,19 @@ export function createBearerAuth(options: {
   requestsPerHour: number;
 }) {
   return async (request: Request, response: Response, next: NextFunction) => {
+    // Per-address limit before any token lookup, so junk tokens cannot drive Firestore reads.
+    const ipLimit = await options.limiter.check(
+      `mcp-ip:${request.ip ?? "unknown"}`,
+      300,
+      MINUTE,
+    );
+    if (!ipLimit.allowed) {
+      response
+        .set("Retry-After", String(ipLimit.retryAfterSeconds))
+        .status(429)
+        .json({ error: "rate_limited" });
+      return;
+    }
     const header = request.get("authorization");
     const token = header?.startsWith("Bearer ")
       ? header.slice("Bearer ".length)

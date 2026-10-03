@@ -3,6 +3,7 @@ import { getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
+import * as logger from "firebase-functions/logger";
 import { onRequest } from "firebase-functions/v2/https";
 import { defineSecret, defineString } from "firebase-functions/params";
 import OpenAI from "openai";
@@ -19,10 +20,15 @@ import { AccountDataService } from "./application/account-data-service.js";
 import { NoteDudeService } from "./application/notedude-service.js";
 import { createNoteDudeMcpServer } from "./mcp/server.js";
 import { OAuthService } from "./oauth/service.js";
-import { RateLimitError, RateLimiter } from "./rate-limit.js";
+import { RateLimiter, createAudioNoteGate } from "./rate-limit.js";
 
-const DAY_MS = 86_400_000;
 const AUDIO_NOTES_PER_DAY = 30;
+// Circuit breaker on total transcriptions per day across all accounts.
+const GLOBAL_AUDIO_NOTES_PER_DAY = 2000;
+const REGISTRATIONS_PER_HOUR = 200;
+const TOKEN_REQUESTS_PER_CLIENT_PER_MINUTE = 300;
+// Each audio request can hold ~27 MB of base64 plus the decoded bytes, so keep concurrency low.
+const CONCURRENCY = 4;
 const MCP_REQUESTS_PER_HOUR = 600;
 const MAX_INSTANCES = 10;
 // Number of trusted proxy hops in front of the function. Verify after the first deployment
@@ -61,6 +67,9 @@ function buildApp(): Express {
     baseUrl: publicBaseUrl.value(),
     store: new FirestoreOAuthStore(firestore),
     identity: new FirebaseIdentityVerifier(getAuth(firebase)),
+    onSecurityEvent: (event) => {
+      logger.warn("oauth security event", event);
+    },
   });
 
   const openAi = new OpenAI({ apiKey: openAiApiKey.value() });
@@ -81,15 +90,10 @@ function buildApp(): Express {
           repository: new FirestoreNoteRepository(firestore, uid),
           storage,
           ai,
-          audioNoteGate: async () => {
-            const result = await limiter.check(
-              `audio:${uid}`,
-              AUDIO_NOTES_PER_DAY,
-              DAY_MS,
-            );
-            if (!result.allowed)
-              throw new RateLimitError(result.retryAfterSeconds);
-          },
+          audioNoteGate: createAudioNoteGate(limiter, uid, {
+            perUserPerDay: AUDIO_NOTES_PER_DAY,
+            globalPerDay: GLOBAL_AUDIO_NOTES_PER_DAY,
+          }),
         }),
       ),
     accountData: new AccountDataService({
@@ -101,7 +105,11 @@ function buildApp(): Express {
       authDomain: firebaseAuthDomain.value(),
       projectId: process.env.GCLOUD_PROJECT ?? "",
     },
-    limits: { mcpPerHour: MCP_REQUESTS_PER_HOUR },
+    limits: {
+      mcpPerHour: MCP_REQUESTS_PER_HOUR,
+      registerGlobalPerHour: REGISTRATIONS_PER_HOUR,
+      tokenPerClientPerMinute: TOKEN_REQUESTS_PER_CLIENT_PER_MINUTE,
+    },
     trustProxyHops: TRUST_PROXY_HOPS,
   });
 }
@@ -110,6 +118,7 @@ export const notedudeMcp = onRequest(
   {
     cors: false,
     maxInstances: MAX_INSTANCES,
+    concurrency: CONCURRENCY,
     memory: "1GiB",
     timeoutSeconds: 540,
     secrets: [openAiApiKey],
