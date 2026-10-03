@@ -97,7 +97,7 @@ export function createApp(dependencies: AppDependencies): Express {
       }
       const status =
         typeof error === "object" && error !== null && "status" in error
-          ? Number((error).status)
+          ? Number(error.status)
           : 500;
       if (status >= 400 && status < 500) {
         response.status(status).json({ error: "invalid_request" });
