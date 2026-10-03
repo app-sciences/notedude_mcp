@@ -1,6 +1,6 @@
 # Per-user OAuth for the NoteDude MCP service
 
-Status: Draft
+Status: Implemented (pending security review sign-off)
 
 Issue: [#7](https://github.com/appsciences/notedude_mcp/issues/7)
 (related: appsciences/notedude2#32, appsciences/notedude2#201)
@@ -141,7 +141,12 @@ Firestore security rules must deny all client access to them.
 | `oauthTokens`  | SHA-256 of token  | `kind` (`access`/`refresh`), `grantId`, `uid`, `clientId`, `expiresAt`, `rotatedAt?`             |
 | `rateLimits`   | key hash + window | `count`, `expiresAt`                                                                             |
 
-`expiresAt` fields have a Firestore TTL policy so expired documents are removed.
+Codes, tokens and rate-limit counters also carry a `purgeAt` timestamp, and a Firestore TTL
+policy on `purgeAt` removes them. For codes and tokens `purgeAt` is `expiresAt` plus 7 days, so
+replaying a spent authorization code or a rotated refresh token is still detected after it has
+expired. Firestore security rules must deny all client access to these collections. NoteDude's
+existing rules already do (everything outside `users/{uid}/notes` is denied); this repository
+deliberately ships no `firestore.rules`, so deploying it can never replace NoteDude's rules.
 
 ## Configuration
 
@@ -150,7 +155,12 @@ Removed: `MCP_AUTH_TOKEN` secret and `NOTEDUDE_USER_UID` parameter.
 Added parameters: `PUBLIC_BASE_URL`, `FIREBASE_WEB_API_KEY`, `FIREBASE_AUTH_DOMAIN`
 (public web config for the sign-in page), `OPENAI_*` unchanged.
 
-Function options: `maxInstances` is capped (default 10). `cors` stays off.
+Function options: `maxInstances` is capped at 10. `cors` stays off.
+
+Hosting: `firebase.json` declares a `mcp` Hosting target that rewrites `/mcp`, `/oauth/**`,
+`/.well-known/**` and `/account/**` to the function. Point the target at a dedicated Hosting
+site (`firebase target:apply hosting mcp <site-id>`) so deploying never replaces another site
+in the same project.
 
 ## Privacy
 

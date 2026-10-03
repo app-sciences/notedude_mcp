@@ -7,6 +7,7 @@ import {
 } from "../application/notedude-service.js";
 import { AudioInputError } from "../domain/audio-input.js";
 import type { NoteView } from "../domain/note.js";
+import { RateLimitError } from "../rate-limit.js";
 
 const noteOutputSchema = z.object({
   id: z.string(),
@@ -52,7 +53,23 @@ function successResult(structuredContent: Record<string, unknown>) {
   };
 }
 
+function waitDescription(seconds: number): string {
+  const hours = Math.ceil(seconds / 3600);
+  return hours <= 1 ? "1 hour" : `${hours} hours`;
+}
+
 function errorResult(error: unknown) {
+  if (error instanceof RateLimitError) {
+    return {
+      isError: true,
+      content: [
+        {
+          type: "text" as const,
+          text: `Daily audio note limit reached. Try again in about ${waitDescription(error.retryAfterSeconds)}.`,
+        },
+      ],
+    };
+  }
   const text =
     error instanceof AudioInputError ||
     error instanceof AudioNoteProcessingError

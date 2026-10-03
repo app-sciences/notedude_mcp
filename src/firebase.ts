@@ -1,22 +1,45 @@
+import type { Express } from "express";
 import { getApps, initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { onRequest } from "firebase-functions/v2/https";
 import { defineSecret, defineString } from "firebase-functions/params";
 import OpenAI from "openai";
 
+import { FirebaseIdentityVerifier } from "./adapters/firebase-identity.js";
 import { FirebaseAudioSourceStore } from "./adapters/firebase-storage.js";
+import { FirestoreAccountDataStore } from "./adapters/firestore-account-data.js";
 import { FirestoreNoteRepository } from "./adapters/firestore.js";
+import { FirestoreOAuthStore } from "./adapters/firestore-oauth-store.js";
+import { FirestoreRateLimitStore } from "./adapters/firestore-rate-limit-store.js";
 import { OpenAiProcessor } from "./adapters/openai.js";
+import { createApp } from "./app.js";
+import { AccountDataService } from "./application/account-data-service.js";
 import { NoteDudeService } from "./application/notedude-service.js";
-import { createMcpHttpHandler } from "./mcp/http.js";
 import { createNoteDudeMcpServer } from "./mcp/server.js";
+import { OAuthService } from "./oauth/service.js";
+import { RateLimitError, RateLimiter } from "./rate-limit.js";
 
-const mcpAuthToken = defineSecret("MCP_AUTH_TOKEN");
+const DAY_MS = 86_400_000;
+const AUDIO_NOTES_PER_DAY = 30;
+const MCP_REQUESTS_PER_HOUR = 600;
+const MAX_INSTANCES = 10;
+// Number of trusted proxy hops in front of the function. Verify after the first deployment
+// that `request.ip` reports the caller's address, and adjust.
+const TRUST_PROXY_HOPS = 2;
+
 const openAiApiKey = defineSecret("OPENAI_API_KEY");
-const noteDudeUserId = defineString("NOTEDUDE_USER_UID", {
+const publicBaseUrl = defineString("PUBLIC_BASE_URL", {
   description:
-    "Firebase Authentication uid for the single NoteDude account exposed by this service",
+    "Public https origin that serves this function, for example the Firebase Hosting domain",
+});
+const firebaseWebApiKey = defineString("FIREBASE_WEB_API_KEY", {
+  description: "Firebase web API key used by the sign-in page (public value)",
+});
+const firebaseAuthDomain = defineString("FIREBASE_AUTH_DOMAIN", {
+  description:
+    "Firebase Authentication domain, for example <project>.firebaseapp.com",
 });
 const transcriptionModel = defineString("OPENAI_TRANSCRIPTION_MODEL", {
   default: "gpt-transcribe",
@@ -26,32 +49,73 @@ const summaryModel = defineString("OPENAI_SUMMARY_MODEL", {
   description: "OpenAI text model used to summarize audio transcripts",
 });
 
-function createProductionServer() {
-  const app = getApps()[0] ?? initializeApp();
-  const userId = noteDudeUserId.value();
-  const repository = new FirestoreNoteRepository(getFirestore(app), userId);
-  const storage = new FirebaseAudioSourceStore(getStorage(app).bucket());
+let cachedApp: Express | undefined;
+
+function buildApp(): Express {
+  const firebase = getApps()[0] ?? initializeApp();
+  const firestore = getFirestore(firebase);
+  const bucket = getStorage(firebase).bucket();
+  const limiter = new RateLimiter(new FirestoreRateLimitStore(firestore));
+
+  const oauth = new OAuthService({
+    baseUrl: publicBaseUrl.value(),
+    store: new FirestoreOAuthStore(firestore),
+    identity: new FirebaseIdentityVerifier(getAuth(firebase)),
+  });
+
   const openAi = new OpenAI({ apiKey: openAiApiKey.value() });
   const ai = new OpenAiProcessor(openAi, {
     transcriptionModel: transcriptionModel.value(),
     summaryModel: summaryModel.value(),
   });
-  const service = new NoteDudeService({ userId, repository, storage, ai });
-  return createNoteDudeMcpServer(service);
+  const storage = new FirebaseAudioSourceStore(bucket);
+
+  return createApp({
+    oauth,
+    limiter,
+    baseUrl: publicBaseUrl.value(),
+    createServer: (uid) =>
+      createNoteDudeMcpServer(
+        new NoteDudeService({
+          userId: uid,
+          repository: new FirestoreNoteRepository(firestore, uid),
+          storage,
+          ai,
+          audioNoteGate: async () => {
+            const result = await limiter.check(
+              `audio:${uid}`,
+              AUDIO_NOTES_PER_DAY,
+              DAY_MS,
+            );
+            if (!result.allowed)
+              throw new RateLimitError(result.retryAfterSeconds);
+          },
+        }),
+      ),
+    accountData: new AccountDataService({
+      store: new FirestoreAccountDataStore(firestore, bucket),
+      oauth,
+    }),
+    firebaseWebConfig: {
+      apiKey: firebaseWebApiKey.value(),
+      authDomain: firebaseAuthDomain.value(),
+      projectId: process.env.GCLOUD_PROJECT ?? "",
+    },
+    limits: { mcpPerHour: MCP_REQUESTS_PER_HOUR },
+    trustProxyHops: TRUST_PROXY_HOPS,
+  });
 }
 
 export const notedudeMcp = onRequest(
   {
     cors: false,
+    maxInstances: MAX_INSTANCES,
     memory: "1GiB",
     timeoutSeconds: 540,
-    secrets: [mcpAuthToken, openAiApiKey],
+    secrets: [openAiApiKey],
   },
-  async (request, response) => {
-    const handler = createMcpHttpHandler({
-      authToken: mcpAuthToken.value(),
-      createServer: createProductionServer,
-    });
-    await handler(request, response);
+  (request, response) => {
+    cachedApp ??= buildApp();
+    cachedApp(request, response);
   },
 );

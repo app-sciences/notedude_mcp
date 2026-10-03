@@ -1,6 +1,7 @@
 # NoteDude MCP
 
-A Firebase Functions-hosted Model Context Protocol service for a single NoteDude account.
+A Firebase Functions-hosted Model Context Protocol service. Each caller signs in as their own
+NoteDude user through OAuth 2.1, and every request is served only from that user's data.
 It preserves original audio in Cloud Storage, derives a transcript and summary with OpenAI,
 and exposes four stateless Streamable HTTP tools:
 
@@ -30,16 +31,38 @@ uses the recommended remote-server Streamable HTTP transport in stateless JSON r
 exact `#tasks-today` tag is due today. Exact matching prevents `#work` from matching
 `#workshop`.
 
+## Authentication
+
+The service is both an MCP resource server and an OAuth 2.1 authorization server, with Firebase
+Authentication (Google sign-in) as the identity provider. MCP clients such as claude.ai discover
+it automatically, register themselves, and send the user through a Firebase sign-in page. The
+user id comes only from the verified token. There is no shared secret and no user id in
+configuration or tool arguments. See
+[`docs/specs/002-per-user-oauth.md`](docs/specs/002-per-user-oauth.md).
+
+| Endpoint                                  | Purpose                                  |
+| ----------------------------------------- | ---------------------------------------- |
+| `/.well-known/oauth-protected-resource`   | RFC 9728 resource metadata               |
+| `/.well-known/oauth-authorization-server` | RFC 8414 server metadata                 |
+| `POST /oauth/register`                    | RFC 7591 dynamic client registration     |
+| `GET /oauth/authorize`                    | Firebase sign-in and approval page       |
+| `POST /oauth/token`                       | Code and refresh-token exchange (PKCE)   |
+| `POST /oauth/revoke`                      | RFC 7009 revocation                      |
+| `/mcp`                                    | The MCP endpoint (bearer token required) |
+| `DELETE /account/audio-data`              | Delete the caller's audio-derived data   |
+
+Limits: 600 MCP requests per hour and 30 audio notes per day per user, 20 MiB per audio file,
+and at most 10 function instances. Privacy details are in [`docs/privacy.md`](docs/privacy.md).
+
 ## Requirements
 
 - Node.js 22
-- A Firebase project with Firestore, Cloud Storage, and Functions enabled
-- An existing NoteDude Firebase Authentication uid
+- A Firebase project with Authentication (Google provider), Firestore, Cloud Storage, Hosting
+  and Functions enabled
 - An OpenAI project API key and enabled transcription/text models
-- Firebase CLI authentication with permission to deploy Functions and bind secrets
+- Firebase CLI authentication with permission to deploy Functions and Hosting and bind secrets
 
-No project id, bucket, user id, model selection, or credentials are checked into this
-repository.
+No project id, bucket, model selection, or credentials are checked into this repository.
 
 ## Local validation
 
@@ -49,55 +72,63 @@ npm run check
 ```
 
 `npm run check` runs formatting, linting, strict type checks, unit tests, MCP/HTTP integration
-tests, enforced coverage thresholds, the production build, and a high-severity production
-dependency audit. There is no browser UI, so a Playwright suite is not applicable.
+tests (including cross-user isolation), enforced coverage thresholds, the production build, and
+a high-severity production dependency audit. There is no browser UI beyond the sign-in page, and
+that page's behavior depends on Firebase's hosted sign-in, so it is verified manually during QA.
 
-For local emulation, copy `.env.example` to `.env.local`, copy `.secret.local.example` to
-`.secret.local`, replace every placeholder, select a Firebase project, then start the
-emulators:
-
-```sh
-firebase use --add
-npx firebase-tools emulators:start --only functions,firestore,storage
-```
-
-The local function URL follows Firebase's emulator convention:
-
-```text
-http://127.0.0.1:5001/<project-id>/us-central1/notedudeMcp
-```
-
-Send the configured token as `Authorization: Bearer <MCP_AUTH_TOKEN>`.
+For local emulation copy `.env.example` to `.env.local` and `.secret.local.example` to
+`.secret.local`, replace every placeholder, then run
+`npx firebase-tools emulators:start --only functions,firestore,storage,hosting`.
 
 ## Firebase configuration and deployment
 
-Set the two secrets through Firebase Secret Manager:
+1. Create a dedicated Hosting site and map the `mcp` target to it, so deploying never replaces
+   another site in the project:
 
-```sh
-npx firebase-tools functions:secrets:set MCP_AUTH_TOKEN
-npx firebase-tools functions:secrets:set OPENAI_API_KEY
-```
+   ```sh
+   npx firebase-tools hosting:sites:create <site-id>
+   npx firebase-tools target:apply hosting mcp <site-id>
+   ```
 
-Provide these non-secret parameters when the Firebase CLI prompts during deployment, or in
-the environment file for the selected Firebase project:
+2. Set the secret:
 
-```text
-NOTEDUDE_USER_UID=<existing Firebase Authentication uid>
-OPENAI_TRANSCRIPTION_MODEL=gpt-transcribe
-OPENAI_SUMMARY_MODEL=<enabled OpenAI text model chosen by the deployment owner>
-```
+   ```sh
+   npx firebase-tools functions:secrets:set OPENAI_API_KEY
+   ```
 
-Deploy to the repository's configured testing Firebase project or alias:
+3. Provide these parameters when the CLI prompts, or in the environment file for the project:
 
-```sh
-npx firebase-tools deploy --only functions:notedudeMcp
-```
+   ```text
+   PUBLIC_BASE_URL=https://<site-id>.web.app            # the origin that serves /mcp and /oauth
+   FIREBASE_WEB_API_KEY=<the project's web API key>     # public value used by the sign-in page
+   FIREBASE_AUTH_DOMAIN=<project-id>.firebaseapp.com
+   OPENAI_TRANSCRIPTION_MODEL=gpt-transcribe
+   OPENAI_SUMMARY_MODEL=<enabled OpenAI text model chosen by the deployment owner>
+   ```
 
-The deployed URL is reported by the CLI and typically follows this form:
+4. Add `<site-id>.web.app` (and any custom domain) to Firebase Authentication's authorized
+   domains.
+5. Create Firestore TTL policies on the `purgeAt` field for the collection groups `oauthCodes`,
+   `oauthTokens` and `rateLimits`:
 
-```text
-https://us-central1-<project-id>.cloudfunctions.net/notedudeMcp
-```
+   ```sh
+   gcloud firestore fields ttls update purgeAt --collection-group=oauthCodes --enable-ttl
+   gcloud firestore fields ttls update purgeAt --collection-group=oauthTokens --enable-ttl
+   gcloud firestore fields ttls update purgeAt --collection-group=rateLimits --enable-ttl
+   ```
+
+6. Confirm Firestore security rules deny client access to `oauthClients`, `oauthGrants`,
+   `oauthCodes`, `oauthTokens`, `rateLimits` and `users/{uid}/audioNotes`. NoteDude's existing
+   rules do (they allow only `users/{uid}/notes`). This repository ships no rules file on purpose.
+7. Deploy:
+
+   ```sh
+   npx firebase-tools deploy --only functions:notedudeMcp,hosting:mcp
+   ```
+
+After the first deployment, check that per-address limits see the caller's address (the
+`TRUST_PROXY_HOPS` constant in `src/firebase.ts`), and that
+`https://<site-id>.web.app/.well-known/oauth-protected-resource` returns the expected metadata.
 
 This repository intentionally does not provide a `.firebaserc`: the testing and production
 project aliases must be supplied by the deployment owner. Deploy the reviewed commit to the
@@ -113,9 +144,10 @@ identifiers are parameters so deployment owners control model access, cost, and 
 
 ## MCP client contract
 
-Point a Streamable HTTP MCP client at the function URL and add the bearer header. The service
-is stateless: every request is independent and no `Mcp-Session-Id` is issued. Tool results
-include both JSON text content and validated structured content.
+Add `https://<site-id>.web.app/mcp` as a custom connector (for example in claude.ai). The client
+runs the OAuth flow, and the user signs in with Google. The service is stateless: every request
+is independent and no `Mcp-Session-Id` is issued. Tool results include both JSON text content
+and validated structured content.
 
-The endpoint exposes one configured account. Multi-user deployment requires a separate OAuth
-and account-authorization specification; callers cannot pass arbitrary Firebase user ids.
+A Claude artifact reaches the service through the artifact `mcp` capability, which calls the
+viewer's own connector with the viewer's credentials, so the page never holds a token.

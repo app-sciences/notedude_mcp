@@ -35,6 +35,9 @@ excluded from normal list and task results unless a tool explicitly offers and r
 
 ## MCP endpoint and security
 
+> Superseded by [002-per-user-oauth.md](002-per-user-oauth.md). The shared `MCP_AUTH_TOKEN` and
+> the fixed `NOTEDUDE_USER_UID` described below no longer exist.
+
 - Firebase export: `notedudeMcp`.
 - Transport: stateless Streamable HTTP, with one MCP server and transport per request.
 - Supported endpoint methods are delegated to the MCP transport after authentication.

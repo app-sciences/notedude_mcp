@@ -55,6 +55,8 @@ export interface NoteDudeServiceDependencies {
   storage: AudioSourceStore;
   ai: AiProcessor;
   now?: () => number;
+  /** Called once per accepted audio note, before any storage or AI work. May throw. */
+  audioNoteGate?: () => Promise<void>;
 }
 
 function nonEmptyDerivedText(
@@ -82,6 +84,7 @@ export class NoteDudeService {
   readonly #storage: AudioSourceStore;
   readonly #ai: AiProcessor;
   readonly #now: () => number;
+  readonly #audioNoteGate: () => Promise<void>;
 
   constructor(dependencies: NoteDudeServiceDependencies) {
     if (dependencies.userId.trim() === "")
@@ -91,6 +94,7 @@ export class NoteDudeService {
     this.#storage = dependencies.storage;
     this.#ai = dependencies.ai;
     this.#now = dependencies.now ?? Date.now;
+    this.#audioNoteGate = dependencies.audioNoteGate ?? (async () => {});
   }
 
   async createAudioNote(
@@ -98,6 +102,7 @@ export class NoteDudeService {
   ): Promise<CreatedAudioNote> {
     const audio = decodeAudioInput(input);
     const tags = normalizeTags(input.tags);
+    await this.#audioNoteGate();
     const noteId = await this.#repository.allocateId();
 
     let source: StoredAudioSource;

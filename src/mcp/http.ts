@@ -1,13 +1,50 @@
-import { timingSafeEqual } from "node:crypto";
-
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import type { Request, Response } from "express";
+import type { NextFunction, Request, Response } from "express";
 
-export interface McpHttpHandlerOptions {
-  authToken: string;
-  createServer: () => McpServer;
+import type { OAuthService } from "../oauth/service.js";
+import type { RateLimiter } from "../rate-limit.js";
+
+const HOUR = 3_600_000;
+
+/** Verifies the bearer token and exposes the user it belongs to as `response.locals.uid`. */
+export function createBearerAuth(options: {
+  oauth: OAuthService;
+  limiter: RateLimiter;
+  requestsPerHour: number;
+}) {
+  return async (request: Request, response: Response, next: NextFunction) => {
+    const header = request.get("authorization");
+    const token = header?.startsWith("Bearer ")
+      ? header.slice("Bearer ".length)
+      : undefined;
+    const identity = await options.oauth.verifyAccessToken(token);
+    if (!identity) {
+      response
+        .set(
+          "WWW-Authenticate",
+          `Bearer resource_metadata="${options.oauth.resourceMetadataUrl()}"`,
+        )
+        .status(401)
+        .json({ error: "unauthorized" });
+      return;
+    }
+    const limit = await options.limiter.check(
+      `mcp:${identity.uid}`,
+      options.requestsPerHour,
+      HOUR,
+    );
+    if (!limit.allowed) {
+      response
+        .set("Retry-After", String(limit.retryAfterSeconds))
+        .status(429)
+        .json({ error: "rate_limited" });
+      return;
+    }
+    response.locals.uid = identity.uid;
+    next();
+  };
 }
 
 export type McpHttpHandler = (
@@ -15,34 +52,12 @@ export type McpHttpHandler = (
   response: Response,
 ) => Promise<void>;
 
-function isAuthorized(
-  header: string | undefined,
-  expectedToken: string,
-): boolean {
-  if (!header?.startsWith("Bearer ")) return false;
-  const supplied = Buffer.from(header.slice("Bearer ".length), "utf8");
-  const expected = Buffer.from(expectedToken, "utf8");
-  return (
-    supplied.byteLength === expected.byteLength &&
-    timingSafeEqual(supplied, expected)
-  );
-}
-
-export function createMcpHttpHandler(
-  options: McpHttpHandlerOptions,
-): McpHttpHandler {
-  if (options.authToken === "") throw new Error("MCP auth token is required.");
-
+export function createMcpHttpHandler(options: {
+  createServer: (uid: string) => McpServer;
+}): McpHttpHandler {
   return async (request, response) => {
-    if (!isAuthorized(request.get("authorization"), options.authToken)) {
-      response
-        .set("WWW-Authenticate", "Bearer")
-        .status(401)
-        .json({ error: "unauthorized" });
-      return;
-    }
-
-    const server = options.createServer();
+    const uid = response.locals.uid as string;
+    const server = options.createServer(uid);
     const transport = new StreamableHTTPServerTransport({
       enableJsonResponse: true,
     });
