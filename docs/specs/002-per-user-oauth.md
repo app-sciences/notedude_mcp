@@ -152,7 +152,7 @@ deliberately ships no `firestore.rules`, so deploying it can never replace NoteD
 
 Removed: `MCP_AUTH_TOKEN` secret and `NOTEDUDE_USER_UID` parameter.
 
-Added parameters: `PUBLIC_BASE_URL`, `FIREBASE_WEB_API_KEY`, `FIREBASE_AUTH_DOMAIN`
+Added parameters: `PUBLIC_BASE_URL`, `AUTH_WEB_API_KEY`, `AUTH_DOMAIN`
 (public web config for the sign-in page), `OPENAI_*` unchanged.
 
 Function options: `maxInstances` is capped at 10. `cors` stays off.
