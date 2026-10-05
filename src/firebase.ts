@@ -40,10 +40,10 @@ const publicBaseUrl = defineString("PUBLIC_BASE_URL", {
   description:
     "Public https origin that serves this function, for example the Firebase Hosting domain",
 });
-const firebaseWebApiKey = defineString("FIREBASE_WEB_API_KEY", {
+const authWebApiKey = defineString("AUTH_WEB_API_KEY", {
   description: "Firebase web API key used by the sign-in page (public value)",
 });
-const firebaseAuthDomain = defineString("FIREBASE_AUTH_DOMAIN", {
+const authDomain = defineString("AUTH_DOMAIN", {
   description:
     "Firebase Authentication domain, for example <project>.firebaseapp.com",
 });
@@ -101,8 +101,8 @@ function buildApp(): Express {
       oauth,
     }),
     firebaseWebConfig: {
-      apiKey: firebaseWebApiKey.value(),
-      authDomain: firebaseAuthDomain.value(),
+      apiKey: authWebApiKey.value(),
+      authDomain: authDomain.value(),
       projectId: process.env.GCLOUD_PROJECT ?? "",
     },
     limits: {
