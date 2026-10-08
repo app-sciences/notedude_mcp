@@ -1,0 +1,237 @@
+# Per-user OAuth for the NoteDude MCP service
+
+Status: Implemented (pending security review sign-off)
+
+Issue: [#7](https://github.com/appsciences/notedude_mcp/issues/7)
+(related: appsciences/notedude2#32, appsciences/notedude2#201)
+
+Supersedes the "MCP endpoint and security" section of
+[001-notedude-mcp-service.md](001-notedude-mcp-service.md).
+
+## Goal
+
+Every MCP request is made as an individual NoteDude user. The user id is derived from a
+credential the service issued after a Firebase sign-in. It is never read from deployment
+configuration or tool arguments. This makes the service safe to offer publicly, including as a
+claude.ai custom connector called from a Claude artifact through the `mcp` capability.
+
+## Non-goals
+
+- Replacing NoteDude's own Firebase sign-in. Firebase Authentication remains the identity
+  provider; this service is the OAuth authorization server in front of the MCP resource.
+- Client ID Metadata Documents. Clients register through RFC 7591 dynamic client registration.
+- Scopes finer than one `notes` scope.
+
+## Roles
+
+| Role                 | Who                                                                 |
+| -------------------- | ------------------------------------------------------------------- |
+| Resource server      | `POST/GET/DELETE /mcp`                                              |
+| Authorization server | `/oauth/*` and `/.well-known/oauth-authorization-server`            |
+| Identity provider    | Firebase Authentication (Google sign-in), used only at `/authorize` |
+| OAuth client         | claude.ai or any MCP client that registers itself                   |
+
+All routes are served by one Firebase HTTPS Function (`notedudeMcp`). Firebase Hosting rewrites
+map root-level paths to it, so the well-known URLs live at the origin root. The public origin
+comes from the required `PUBLIC_BASE_URL` parameter. The service never derives its own origin
+from a `Host` header.
+
+## Endpoints
+
+### Discovery
+
+- `GET /.well-known/oauth-protected-resource` (RFC 9728): `resource` is `<base>/mcp`,
+  `authorization_servers` is `[<base>]`, `bearer_methods_supported` is `["header"]`,
+  `scopes_supported` is `["notes"]`.
+- `GET /.well-known/oauth-authorization-server` (RFC 8414): `issuer` is `<base>`; advertises
+  `authorization_endpoint`, `token_endpoint`, `registration_endpoint`, `revocation_endpoint`,
+  `response_types_supported: ["code"]`, `grant_types_supported: ["authorization_code",
+"refresh_token"]`, `code_challenge_methods_supported: ["S256"]` and
+  `token_endpoint_auth_methods_supported: ["none"]`.
+
+### `POST /oauth/register` (RFC 7591)
+
+Public clients only. Accepts `client_name` and `redirect_uris`.
+
+- Every redirect URI must be an absolute `https:` URI, or an `http:` URI whose host is
+  `localhost`, `127.0.0.1` or `[::1]`. No fragments. Anything else returns `invalid_redirect_uri`.
+- At most 10 redirect URIs and 200 characters for `client_name`.
+- Returns `client_id` (random, 256 bits), `token_endpoint_auth_method: "none"`, the registered
+  redirect URIs and `grant_types`. No client secret is issued.
+- Rate limited per source address.
+
+### `GET /oauth/authorize`
+
+Parameters: `response_type=code`, `client_id`, `redirect_uri`, `code_challenge`,
+`code_challenge_method=S256`, optional `state`, `scope`, `resource`.
+
+- `client_id` and `redirect_uri` are validated first. If either is invalid the service renders an
+  error page and never redirects. The redirect URI must exactly match one registered for the client.
+- Other parameter errors redirect to the validated `redirect_uri` with `error` and `state`.
+- `code_challenge` is required and `code_challenge_method` must be `S256`. `plain` is rejected.
+- If `resource` is present it must equal the protected resource URL.
+- On success the service renders a sign-in page that signs the user in with Firebase Google
+  sign-in in a top-level window. The page shows the client name and asks the user to approve.
+  It is served with `Content-Security-Policy` (nonce-based scripts), `X-Frame-Options: DENY`,
+  `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
+
+### `POST /oauth/authorize/complete`
+
+Called by the sign-in page with the Firebase ID token and the original authorize parameters.
+
+- The ID token is verified with the Firebase Admin SDK (`verifyIdToken`, with revocation checks
+  and a maximum auth age of 5 minutes). The parameters are validated again from scratch.
+- On success the service issues a single-use authorization code (256-bit random, stored hashed,
+  expires in 60 seconds) bound to the uid, client, redirect URI, PKCE challenge and resource,
+  and returns `{ "redirect_to": "<redirect_uri>?code=...&state=..." }`.
+- Rejects requests whose `Origin` is not the service's own origin.
+
+### `POST /oauth/token`
+
+`application/x-www-form-urlencoded`. Public clients (`client_id`, no secret).
+
+- `authorization_code`: requires `code`, `redirect_uri`, `code_verifier`. The code must exist,
+  be unexpired, be unused, match the client and redirect URI, and `BASE64URL(SHA256(verifier))`
+  must equal the stored challenge. A code is consumed atomically. **Presenting an already-used
+  code revokes every token issued from it.**
+- `refresh_token`: rotates. The old refresh token is invalidated and a new pair is issued.
+  **Presenting an already-rotated refresh token revokes the whole grant** (reuse detection).
+- Access tokens last 1 hour. Refresh tokens last 30 days. Both are 256-bit random values and are
+  stored only as SHA-256 hashes.
+- Errors follow RFC 6749 (`invalid_request`, `invalid_client`, `invalid_grant`,
+  `unsupported_grant_type`). Responses set `Cache-Control: no-store`.
+- Rate limited per client and per source address.
+
+### `POST /oauth/revoke` (RFC 7009)
+
+Revokes a given access or refresh token and its grant. Always responds 200.
+
+### `/mcp`
+
+- Requires `Authorization: Bearer <access token>`. A missing, unknown, expired or revoked token
+  returns 401 with
+  `WWW-Authenticate: Bearer resource_metadata="<base>/.well-known/oauth-protected-resource"`
+  before any MCP server or tool dependency is constructed.
+- The verified uid is passed to the per-request service, repository and storage adapters.
+  Tool arguments never carry a uid.
+- Per-user rate limits apply to all requests (600 per hour) and to `create_audio_note` (30 per
+  day). Exceeding a limit returns 429 with `Retry-After`.
+
+### `DELETE /account/audio-data`
+
+Authenticated with the same bearer token. Requires the JSON body
+`{ "confirm": "delete-my-audio-data" }`.
+
+- Deletes the caller's Cloud Storage objects under `users/{uid}/audio-notes/`, their
+  `users/{uid}/audioNotes/*` documents, and the `users/{uid}/notes/*` documents that were
+  created from audio. Notes the user wrote in NoteDude are never touched.
+- Revokes all of the caller's OAuth grants.
+- This is an HTTP endpoint and **not** an MCP tool, so a prompt-injected model cannot trigger it.
+
+## Data model
+
+All OAuth state lives in top-level collections that the Admin SDK writes and clients never read.
+Firestore security rules must deny all client access to them.
+
+| Collection     | Document id       | Fields                                                                                           |
+| -------------- | ----------------- | ------------------------------------------------------------------------------------------------ |
+| `oauthClients` | `client_id`       | `clientName`, `redirectUris`, `createdAt`                                                        |
+| `oauthCodes`   | SHA-256 of code   | `uid`, `clientId`, `redirectUri`, `codeChallenge`, `resource`, `grantId`, `expiresAt`, `usedAt?` |
+| `oauthGrants`  | `grantId`         | `uid`, `clientId`, `createdAt`, `revokedAt?`                                                     |
+| `oauthTokens`  | SHA-256 of token  | `kind` (`access`/`refresh`), `grantId`, `uid`, `clientId`, `expiresAt`, `rotatedAt?`             |
+| `rateLimits`   | key hash + window | `count`, `expiresAt`                                                                             |
+
+Codes, tokens and rate-limit counters also carry a `purgeAt` timestamp, and a Firestore TTL
+policy on `purgeAt` removes them. For codes and tokens `purgeAt` is `expiresAt` plus 7 days, so
+replaying a spent authorization code or a rotated refresh token is still detected after it has
+expired. Firestore security rules must deny all client access to these collections. NoteDude's
+existing rules already do (everything outside `users/{uid}/notes` is denied); this repository
+deliberately ships no `firestore.rules`, so deploying it can never replace NoteDude's rules.
+
+## Configuration
+
+Removed: `MCP_AUTH_TOKEN` secret and `NOTEDUDE_USER_UID` parameter.
+
+Added parameters: `PUBLIC_BASE_URL`, `FIREBASE_WEB_API_KEY`, `FIREBASE_AUTH_DOMAIN`
+(public web config for the sign-in page), `OPENAI_*` unchanged.
+
+Function options: `maxInstances` is capped at 10. `cors` stays off.
+
+Hosting: `firebase.json` declares a `mcp` Hosting target that rewrites `/mcp`, `/oauth/**`,
+`/.well-known/**` and `/account/**` to the function. Point the target at a dedicated Hosting
+site (`firebase target:apply hosting mcp <site-id>`) so deploying never replaces another site
+in the same project.
+
+## Privacy
+
+`docs/privacy.md` states what is stored and what leaves the system: audio, transcript and summary
+are stored under the user's uid, and audio is sent to OpenAI for transcription and the transcript
+for summarization. It also states retention and how a user deletes their audio data.
+
+## Abuse resistance
+
+Added after the security review of this change.
+
+- **Impersonation.** Registration is open, so a client name proves nothing. The sign-in page
+  always shows the host the user will be sent to, and shows an "Unverified application" warning
+  unless the redirect URI exactly matches an entry in the trusted allowlist (by default
+  `https://claude.ai/api/mcp/auth_callback`). `client_name` may not contain control, format
+  (zero-width or bidi override) or line-separator characters.
+- **No open redirect.** Authorization errors are returned by redirect only to trusted redirect
+  URIs. For every other client the service renders an error page.
+- **Limits.** Besides the per-address limits: registration is capped globally (200 per hour),
+  token requests are capped per client (300 per minute), the authorization page is limited per
+  address, and unauthenticated `/mcp` requests are limited per address before any token lookup.
+  `create_audio_note` has a global daily circuit breaker (2000) in addition to the per-user
+  quota. The function runs with `concurrency: 4` to bound memory use by large audio requests.
+- **Errors.** A final error handler returns generic JSON, and the app runs in production mode so
+  no stack trace can reach a caller.
+- **Logging.** Authorization-code reuse, refresh-token reuse and bulk revocation are logged as
+  security events. Events never contain codes, tokens or note content.
+- The sign-in page's `script-src` is pinned to the Firebase SDK path, and `client_id` values that
+  are not 43 url-safe characters are rejected before any database lookup.
+
+### Known limitations
+
+- Per-address limits depend on `TRUST_PROXY_HOPS`. If the function is reachable directly (it must
+  be public for Hosting rewrites), a caller can vary `X-Forwarded-For`. The global ceilings above
+  bound the damage. Verify the hop count after the first deployment.
+- `oauthClients` and `oauthGrants` have no TTL. Grants live as long as the refresh chain, and a
+  TTL would break active connections. Growth is bounded by the global registration cap.
+- Any valid Firebase ID token from the project can mint a grant. The `Origin` check stops browser
+  CSRF only. A stolen ID token younger than five minutes is enough.
+- A refresh token is consumed before its client check, so a mismatched client can burn it. This
+  only forces a new sign-in.
+- Revoking a user's grants can miss a grant created in the same instant by a concurrent sign-in.
+- Accounts are limited by quota but not by age or verified email, so many accounts multiply the
+  per-user quota. The global breaker and an OpenAI project spend limit are the backstop; set one.
+
+## Test contract
+
+Written before implementation:
+
+- PKCE: S256 verifier math, `plain` rejected, wrong verifier rejected.
+- Redirect URI: exact match required, unregistered URI never receives a redirect, loopback
+  `http` allowed, other `http` rejected.
+- Authorization codes: single use, expire, bound to client and redirect URI; replay revokes
+  the grant.
+- Refresh rotation and reuse detection.
+- Tokens are stored hashed. No test or log output contains a raw token.
+- Bearer verification: missing, unknown, expired and revoked tokens return 401 with the
+  `resource_metadata` challenge before any server is constructed.
+- **Tenant isolation:** with two users, each user's service, repository and storage adapter only
+  touch their own paths; a token for user A can never produce user B's data; the uid cannot be
+  supplied through tool arguments.
+- Rate limiting returns 429 with `Retry-After` and does not invoke tool dependencies.
+- `DELETE /account/audio-data` removes only audio-derived data and revokes grants, and requires
+  the confirmation body.
+- Discovery documents match the endpoints and `PUBLIC_BASE_URL`.
+
+## Acceptance criteria
+
+- No uid is accepted from tool arguments or deployment configuration.
+- Unauthenticated, expired or revoked requests are rejected with 401 before tool code runs.
+- Cross-user isolation is covered by passing tests.
+- Rate limits, `maxInstances`, privacy notes and the deletion endpoint are implemented and documented.
+- README and this spec are updated, and `npm run check` passes.
+- A dedicated security review has been completed and its findings addressed.

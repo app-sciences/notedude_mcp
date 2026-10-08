@@ -1,0 +1,127 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { NoteDudeService } from "../../src/application/notedude-service.js";
+import { createNoteDudeMcpServer } from "../../src/mcp/server.js";
+import {
+  FakeAiProcessor,
+  FakeAudioSourceStore,
+  FakeNoteRepository,
+} from "../helpers/fakes.js";
+
+describe("NoteDude MCP server", () => {
+  const closers: Array<() => Promise<void>> = [];
+
+  afterEach(async () => {
+    await Promise.all(closers.splice(0).map((close) => close()));
+  });
+
+  async function connect() {
+    const repository = new FakeNoteRepository();
+    repository.notes = [
+      {
+        id: "today-note",
+        content: "Prepare demo #work #tasks-today",
+        pinned: false,
+        tagPinned: false,
+        createdAt: 1,
+        updatedAt: 2,
+        hasAudio: false,
+      },
+    ];
+    const service = new NoteDudeService({
+      userId: "user-1",
+      repository,
+      storage: new FakeAudioSourceStore(),
+      ai: new FakeAiProcessor(),
+    });
+    const server = createNoteDudeMcpServer(service);
+    const client = new Client({ name: "integration-test", version: "1.0.0" });
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    await Promise.all([
+      server.connect(serverTransport),
+      client.connect(clientTransport),
+    ]);
+    closers.push(async () => {
+      await Promise.all([client.close(), server.close()]);
+    });
+    return { client, repository };
+  }
+
+  it("advertises exactly the four specified tools", async () => {
+    const { client } = await connect();
+
+    const result = await client.listTools();
+
+    expect(result.tools.map(({ name }) => name).sort()).toEqual([
+      "create_audio_note",
+      "list_notes",
+      "list_notes_by_tag",
+      "list_tasks_due_today",
+    ]);
+  });
+
+  it("calls every list tool with structured results", async () => {
+    const { client } = await connect();
+
+    const all = await client.callTool({ name: "list_notes", arguments: {} });
+    const tagged = await client.callTool({
+      name: "list_notes_by_tag",
+      arguments: { tag: "#work" },
+    });
+    const tasks = await client.callTool({
+      name: "list_tasks_due_today",
+      arguments: {},
+    });
+
+    for (const result of [all, tagged, tasks]) {
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        notes: [{ id: "today-note" }],
+      });
+    }
+  });
+
+  it("creates an audio note through MCP", async () => {
+    const { client, repository } = await connect();
+
+    const result = await client.callTool({
+      name: "create_audio_note",
+      arguments: {
+        audio_base64: Buffer.from("audio bytes").toString("base64"),
+        mime_type: "audio/mpeg",
+        filename: "voice.mp3",
+        tags: ["idea"],
+      },
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      note_id: "note-123",
+      status: "ready",
+      transcript: "Transcript from the recording.",
+      summary: "Summary of the recording.",
+      tags: ["#idea"],
+    });
+    expect(repository.completions).toHaveLength(1);
+  });
+
+  it("reports validation failures as MCP tool errors", async () => {
+    const { client } = await connect();
+
+    const result = await client.callTool({
+      name: "create_audio_note",
+      arguments: { audio_base64: "not base64", mime_type: "audio/mpeg" },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([
+      expect.objectContaining({
+        type: "text",
+        text: expect.stringMatching(/base64/i),
+      }),
+    ]);
+  });
+});

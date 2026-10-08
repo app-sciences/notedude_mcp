@@ -1,0 +1,237 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  AudioNoteProcessingError,
+  NoteDudeService,
+} from "../../src/application/notedude-service.js";
+import type { NoteRecord } from "../../src/domain/note.js";
+import {
+  FakeAiProcessor,
+  FakeAudioSourceStore,
+  FakeNoteRepository,
+} from "../helpers/fakes.js";
+
+function createFixture() {
+  const repository = new FakeNoteRepository();
+  const storage = new FakeAudioSourceStore();
+  const ai = new FakeAiProcessor();
+  const service = new NoteDudeService({
+    userId: "user-1",
+    repository,
+    storage,
+    ai,
+  });
+  return { service, repository, storage, ai };
+}
+
+function note(
+  overrides: Partial<NoteRecord> & Pick<NoteRecord, "id" | "content">,
+): NoteRecord {
+  return {
+    pinned: false,
+    tagPinned: false,
+    createdAt: 1,
+    updatedAt: 1,
+    hasAudio: false,
+    ...overrides,
+  };
+}
+
+describe("NoteDudeService.createAudioNote", () => {
+  it("stores the original before deriving and persisting transcript and summary", async () => {
+    const { service, repository, storage, ai } = createFixture();
+    const order: string[] = [];
+    repository.onAllocate = () => order.push("allocate");
+    storage.onSave = () => order.push("store");
+    repository.onCreate = () => order.push("create-processing");
+    ai.onTranscribe = () => order.push("transcribe");
+    ai.onSummarize = () => order.push("summarize");
+    repository.onComplete = () => order.push("complete");
+    const original = Buffer.from([0, 100, 200, 255]);
+
+    const result = await service.createAudioNote({
+      audioBase64: original.toString("base64"),
+      mimeType: "audio/mpeg",
+      filename: "note.mp3",
+      tags: ["Work", "#tasks-today"],
+    });
+
+    expect(order).toEqual([
+      "allocate",
+      "store",
+      "create-processing",
+      "transcribe",
+      "summarize",
+      "complete",
+    ]);
+    expect(storage.saved[0]?.bytes).toEqual(original);
+    expect(ai.transcribedBytes).toEqual(original);
+    expect(ai.summarizedTranscript).toBe(ai.transcript);
+    expect(repository.processingWrites[0]).toMatchObject({
+      noteId: "note-123",
+      tags: ["#work", "#tasks-today"],
+      source: { uri: expect.stringMatching(/^gs:\/\//) },
+    });
+    expect(repository.completions[0]).toMatchObject({
+      noteId: "note-123",
+      transcript: ai.transcript,
+      summary: ai.summary,
+      models: {
+        transcription: ai.transcriptionModel,
+        summary: ai.summaryModel,
+      },
+    });
+    expect(result).toEqual({
+      noteId: "note-123",
+      status: "ready",
+      sourceUri: expect.stringMatching(/^gs:\/\//),
+      transcript: ai.transcript,
+      summary: ai.summary,
+      tags: ["#work", "#tasks-today"],
+    });
+  });
+
+  it("does not create a record when the source upload fails", async () => {
+    const { service, repository, storage } = createFixture();
+    storage.failWith = new Error("bucket unavailable");
+
+    await expect(
+      service.createAudioNote({ audioBase64: "AQI=", mimeType: "audio/wav" }),
+    ).rejects.toMatchObject({ stage: "storage", noteId: "note-123" });
+    expect(repository.processingWrites).toHaveLength(0);
+    expect(repository.failures).toHaveLength(0);
+  });
+
+  it.each([
+    [
+      "transcription",
+      (fixture: ReturnType<typeof createFixture>) => {
+        fixture.ai.transcriptionError = new Error(
+          "provider transcript body with secret",
+        );
+      },
+    ],
+    [
+      "summarization",
+      (fixture: ReturnType<typeof createFixture>) => {
+        fixture.ai.summaryError = new Error(
+          "provider summary body with secret",
+        );
+      },
+    ],
+    [
+      "completion",
+      (fixture: ReturnType<typeof createFixture>) => {
+        fixture.repository.completeError = new Error("firestore unavailable");
+      },
+    ],
+  ] as const)(
+    "retains the source and marks a %s failure",
+    async (stage, arrange) => {
+      const fixture = createFixture();
+      arrange(fixture);
+
+      const error = await fixture.service
+        .createAudioNote({
+          audioBase64: "AQI=",
+          mimeType: "audio/wav",
+          tags: ["work"],
+        })
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(AudioNoteProcessingError);
+      expect(error).toMatchObject({ noteId: "note-123", stage });
+      expect(String(error)).not.toContain("with secret");
+      expect(fixture.storage.saved).toHaveLength(1);
+      expect(fixture.repository.failures).toEqual([
+        expect.objectContaining({ noteId: "note-123", stage, tags: ["#work"] }),
+      ]);
+    },
+  );
+});
+
+describe("NoteDudeService note queries", () => {
+  it("lists active notes newest first with derived titles and tags", async () => {
+    const { service, repository } = createFixture();
+    repository.notes = [
+      note({ id: "old", content: "Old #work", updatedAt: 10 }),
+      note({ id: "archived", content: "Hidden #archived", updatedAt: 30 }),
+      note({
+        id: "new",
+        content: "\nNewest\n#Home",
+        updatedAt: 20,
+        hasAudio: true,
+      }),
+    ];
+
+    await expect(service.listNotes({ limit: 50 })).resolves.toEqual([
+      expect.objectContaining({
+        id: "new",
+        title: "Newest",
+        tags: ["#home"],
+        hasAudio: true,
+      }),
+      expect.objectContaining({
+        id: "old",
+        title: "Old #work",
+        tags: ["#work"],
+      }),
+    ]);
+  });
+
+  it("can include archived notes and applies the limit after filtering", async () => {
+    const { service, repository } = createFixture();
+    repository.notes = [
+      note({ id: "one", content: "One", updatedAt: 1 }),
+      note({ id: "archived", content: "Archived #archived", updatedAt: 3 }),
+      note({ id: "two", content: "Two", updatedAt: 2 }),
+    ];
+
+    const results = await service.listNotes({
+      limit: 2,
+      includeArchived: true,
+    });
+
+    expect(results.map(({ id }) => id)).toEqual(["archived", "two"]);
+  });
+
+  it("filters by an exact normalized tag", async () => {
+    const { service, repository } = createFixture();
+    repository.notes = [
+      note({ id: "exact", content: "Ship it #Work", updatedAt: 2 }),
+      note({ id: "partial", content: "Workshop #workshop", updatedAt: 3 }),
+      note({ id: "archived", content: "Old #work #archived", updatedAt: 4 }),
+    ];
+
+    const results = await service.listNotesByTag({ tag: "work", limit: 10 });
+
+    expect(results.map(({ id }) => id)).toEqual(["exact"]);
+  });
+
+  it("lists only active, not-done notes in the exact today task queue", async () => {
+    const { service, repository } = createFixture();
+    repository.notes = [
+      note({ id: "today", content: "Call Sam #tasks-today", updatedAt: 1 }),
+      note({
+        id: "substring",
+        content: "Not today #tasks-todayish",
+        updatedAt: 5,
+      }),
+      note({
+        id: "done",
+        content: "Finished #tasks-today #tasks-done",
+        updatedAt: 4,
+      }),
+      note({
+        id: "archived",
+        content: "Old #tasks-today #archived",
+        updatedAt: 3,
+      }),
+      note({ id: "newer", content: "Write report #TASKS-TODAY", updatedAt: 2 }),
+    ];
+
+    const results = await service.listTasksDueToday({ limit: 10 });
+
+    expect(results.map(({ id }) => id)).toEqual(["newer", "today"]);
+  });
+});
