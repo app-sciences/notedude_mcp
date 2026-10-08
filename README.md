@@ -128,6 +128,29 @@ For local emulation copy `.env.example` to `.env.local` and `.secret.local.examp
    npx firebase-tools deploy --only functions:notedudeMcp,hosting:mcp
    ```
 
+### Automatic deployment
+
+`.github/workflows/deploy.yml` deploys `functions:notedudeMcp` and `hosting:mcp` on every push to
+`main` (after the same checks as CI run on the PR) and then smoke-tests the discovery and
+`/mcp` endpoints. It skips with a warning until configured. Create a GitHub environment named
+`firebase`, then set:
+
+| Kind     | Name                       | Value                                             |
+| -------- | -------------------------- | ------------------------------------------------- |
+| Secret   | `FIREBASE_SERVICE_ACCOUNT` | JSON key of a deploy-only service account (below) |
+| Variable | `FIREBASE_PROJECT_ID`      | The Firebase project id                           |
+| Variable | `FIREBASE_HOSTING_SITE`    | The dedicated Hosting site id                     |
+| Variable | `PUBLIC_BASE_URL`          | `https://<site-id>.web.app` (or custom domain)    |
+| Variable | `FIREBASE_WEB_API_KEY`     | The project's web API key                         |
+| Variable | `FIREBASE_AUTH_DOMAIN`     | `<project-id>.firebaseapp.com`                    |
+| Variable | `OPENAI_SUMMARY_MODEL`     | Enabled OpenAI text model                         |
+
+The service account needs the roles Cloud Functions Admin, Firebase Hosting Admin, Service
+Account User, Artifact Registry Writer and Cloud Build Editor, and no more. Protect the
+`firebase` environment (required reviewers or a `main`-only branch rule) so only reviewed code
+reaches it. Prefer Workload Identity Federation over a long-lived key when you can. The
+`OPENAI_API_KEY` secret stays in Firebase Secret Manager and is not touched by CI.
+
 After the first deployment, check that per-address limits see the caller's address (the
 `TRUST_PROXY_HOPS` constant in `src/firebase.ts`), and that
 `https://<site-id>.web.app/.well-known/oauth-protected-resource` returns the expected metadata.
