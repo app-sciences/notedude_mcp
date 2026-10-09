@@ -44,15 +44,15 @@ jobs:
         if: steps.config.outputs.configured == 'true'
         env:
           PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
-          FIREBASE_WEB_API_KEY: ${{ vars.FIREBASE_WEB_API_KEY }}
-          FIREBASE_AUTH_DOMAIN: ${{ vars.FIREBASE_AUTH_DOMAIN }}
+          AUTH_WEB_API_KEY: ${{ vars.AUTH_WEB_API_KEY }}
+          AUTH_DOMAIN: ${{ vars.AUTH_DOMAIN }}
           OPENAI_TRANSCRIPTION_MODEL: ${{ vars.OPENAI_TRANSCRIPTION_MODEL }}
           OPENAI_SUMMARY_MODEL: ${{ vars.OPENAI_SUMMARY_MODEL }}
         run: |
           {
             echo "PUBLIC_BASE_URL=$PUBLIC_BASE_URL"
-            echo "FIREBASE_WEB_API_KEY=$FIREBASE_WEB_API_KEY"
-            echo "FIREBASE_AUTH_DOMAIN=$FIREBASE_AUTH_DOMAIN"
+            echo "AUTH_WEB_API_KEY=$AUTH_WEB_API_KEY"
+            echo "AUTH_DOMAIN=$AUTH_DOMAIN"
             echo "OPENAI_TRANSCRIPTION_MODEL=${OPENAI_TRANSCRIPTION_MODEL:-gpt-transcribe}"
             echo "OPENAI_SUMMARY_MODEL=$OPENAI_SUMMARY_MODEL"
           } > ".env.$FIREBASE_PROJECT_ID"

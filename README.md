@@ -102,8 +102,8 @@ For local emulation copy `.env.example` to `.env.local` and `.secret.local.examp
 
    ```text
    PUBLIC_BASE_URL=https://<site-id>.web.app            # the origin that serves /mcp and /oauth
-   FIREBASE_WEB_API_KEY=<the project's web API key>     # public value used by the sign-in page
-   FIREBASE_AUTH_DOMAIN=<project-id>.firebaseapp.com
+   AUTH_WEB_API_KEY=<the project's web API key>     # public value used by the sign-in page
+   AUTH_DOMAIN=<project-id>.firebaseapp.com
    OPENAI_TRANSCRIPTION_MODEL=gpt-transcribe
    OPENAI_SUMMARY_MODEL=<enabled OpenAI text model chosen by the deployment owner>
    ```
@@ -141,8 +141,8 @@ For local emulation copy `.env.example` to `.env.local` and `.secret.local.examp
 | Variable | `FIREBASE_PROJECT_ID`      | The Firebase project id                           |
 | Variable | `FIREBASE_HOSTING_SITE`    | The dedicated Hosting site id                     |
 | Variable | `PUBLIC_BASE_URL`          | `https://<site-id>.web.app` (or custom domain)    |
-| Variable | `FIREBASE_WEB_API_KEY`     | The project's web API key                         |
-| Variable | `FIREBASE_AUTH_DOMAIN`     | `<project-id>.firebaseapp.com`                    |
+| Variable | `AUTH_WEB_API_KEY`         | The project's web API key                         |
+| Variable | `AUTH_DOMAIN`              | `<project-id>.firebaseapp.com`                    |
 | Variable | `OPENAI_SUMMARY_MODEL`     | Enabled OpenAI text model                         |
 
 The service account needs the roles Cloud Functions Admin, Firebase Hosting Admin, Service
