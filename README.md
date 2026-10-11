@@ -125,12 +125,12 @@ For local emulation copy `.env.example` to `.env.local` and `.secret.local.examp
 7. Deploy:
 
    ```sh
-   npx firebase-tools deploy --only functions:notedudeMcp,hosting:mcp
+   npx firebase-tools deploy --only functions:notedude-mcp,hosting:mcp
    ```
 
 ### Automatic deployment
 
-`.github/workflows/deploy.yml` deploys `functions:notedudeMcp` and `hosting:mcp` on every push to
+`.github/workflows/deploy.yml` deploys `functions:notedude-mcp` and `hosting:mcp` on every push to
 `main` (after the same checks as CI run on the PR) and then smoke-tests the discovery and
 `/mcp` endpoints. It skips with a warning until configured. Create a GitHub environment named
 `firebase`, then set:
