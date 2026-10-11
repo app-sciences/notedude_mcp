@@ -6,7 +6,7 @@ import {
   type NoteDudeService,
 } from "../application/notedude-service.js";
 import { AudioInputError } from "../domain/audio-input.js";
-import type { NoteView } from "../domain/note.js";
+import { NoteInputError, type NoteView } from "../domain/note.js";
 import { RateLimitError } from "../rate-limit.js";
 
 const noteOutputSchema = z.object({
@@ -72,6 +72,7 @@ function errorResult(error: unknown) {
   }
   const text =
     error instanceof AudioInputError ||
+    error instanceof NoteInputError ||
     error instanceof AudioNoteProcessingError
       ? error.message
       : "The NoteDude operation failed.";
@@ -127,6 +128,39 @@ export function createNoteDudeMcpServer(service: NoteDudeService): McpServer {
           summary: created.summary,
           tags: created.tags,
         });
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "create_note",
+    {
+      title: "Create note",
+      description:
+        "Create a NoteDude text note. Tags are stored inline in the note, so it appears in tag lists such as #tasks-today immediately.",
+      inputSchema: {
+        content: z
+          .string()
+          .describe("Note text; the first non-empty line becomes the title"),
+        tags: z
+          .array(z.string())
+          .max(20)
+          .optional()
+          .describe(
+            "Tags with or without #, for example tasks-today. A tag already in the text is not repeated",
+          ),
+      },
+      outputSchema: { note: noteOutputSchema },
+    },
+    async ({ content, tags }) => {
+      try {
+        const created = await service.createNote({
+          content,
+          ...(tags === undefined ? {} : { tags }),
+        });
+        return successResult({ note: serializeNote(created) });
       } catch (error) {
         return errorResult(error);
       }

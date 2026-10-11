@@ -51,11 +51,19 @@ class FakeCollectionReference {
 
 class FakeBatch {
   readonly operations: Array<{
-    kind: "set" | "update";
+    kind: "set" | "update" | "create";
     path: string;
     data: Record<string, unknown>;
     options?: unknown;
   }> = [];
+
+  create(
+    reference: FakeDocumentReference,
+    data: Record<string, unknown>,
+  ): this {
+    this.operations.push({ kind: "create", path: reference.path, data });
+    return this;
+  }
 
   set(
     reference: FakeDocumentReference,
@@ -118,6 +126,41 @@ describe("FirestoreNoteRepository", () => {
     );
 
     await expect(repository.allocateId()).resolves.toBe("allocated-note");
+  });
+
+  it("creates a text note with only the fields NoteDude's security rules allow, and never overwrites", async () => {
+    const firestore = createFirestore();
+    const repository = new FirestoreNoteRepository(
+      asFirestore(firestore),
+      "user-1",
+    );
+
+    await repository.createNote({
+      noteId: "note-9",
+      content: "Buy milk\n\n#home",
+      createdAt: 5000,
+    });
+
+    const [operation] = firestore.batches[0]?.operations ?? [];
+    expect(firestore.batches[0]?.operations).toHaveLength(1);
+    expect(operation).toMatchObject({
+      kind: "create",
+      path: "users/user-1/notes/note-9",
+      data: {
+        content: "Buy milk\n\n#home",
+        pinned: false,
+        tagPinned: false,
+        createdAt: 5000,
+      },
+    });
+    expect(Object.keys(operation?.data ?? {}).sort()).toEqual([
+      "content",
+      "createdAt",
+      "pinned",
+      "tagPinned",
+      "updatedAt",
+    ]);
+    expect(firestore.batches[0]?.commit).toHaveBeenCalledOnce();
   });
 
   it("atomically creates compatible and audio processing records", async () => {

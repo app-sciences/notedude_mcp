@@ -9,6 +9,7 @@ import {
 import type {
   CompleteAudioNote,
   CreateProcessingAudioNote,
+  CreateTextNote,
   FailAudioNote,
   NoteRepository,
 } from "../application/ports.js";
@@ -48,6 +49,19 @@ export class FirestoreNoteRepository implements NoteRepository {
 
   async allocateId(): Promise<string> {
     return this.#notes().doc().id;
+  }
+
+  async createNote(input: CreateTextNote): Promise<void> {
+    // Only the five fields NoteDude's security rules accept; create() fails on an existing id.
+    const batch = this.firestore.batch();
+    batch.create(this.#notes().doc(input.noteId), {
+      content: input.content,
+      pinned: false,
+      tagPinned: false,
+      createdAt: input.createdAt,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    await batch.commit();
   }
 
   async createProcessingAudioNote(
