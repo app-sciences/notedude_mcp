@@ -68,6 +68,6 @@ jobs:
         if: steps.config.outputs.configured == 'true'
         env:
           PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
-        run: |
-          curl -fsS "$PUBLIC_BASE_URL/.well-known/oauth-protected-resource" | grep -q "\"resource\":\"$PUBLIC_BASE_URL/mcp\""
-          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$PUBLIC_BASE_URL/mcp" -H 'content-type: application/json' -d '{}')" = 401
+        # Checks the live deployment: discovery, the /mcp challenge, and a sign-in page CSP
+        # that lets the Firebase Auth popup load (#19, #23).
+        run: npm run smoke -- "$PUBLIC_BASE_URL"
