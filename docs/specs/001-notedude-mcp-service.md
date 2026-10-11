@@ -188,6 +188,14 @@ provider calls are not required. There is no browser UI, so Playwright is not ap
 CI runs formatting checks, linting, TypeScript checks, unit tests, integration tests, and the
 production build for pull requests and the protected main branch.
 
+A post-deploy smoke test (`npm run smoke -- <base-url>`, also the deploy workflow's last step)
+checks the running service rather than the repository: the discovery metadata names
+`<base-url>/mcp`, an unauthenticated `POST /mcp` is challenged with `resource_metadata`, and the
+sign-in page's CSP has a nonce for its script, the Firebase SDK path, and
+`https://apis.google.com` without `unsafe-inline`, `unsafe-eval` or a wildcard. Its checks are
+unit-tested against a fake server, including the CSP that a stale deploy once restored (#19,
+#23). Each run registers one throwaway OAuth client.
+
 ## Acceptance criteria
 
 - The five tools are discoverable and callable through MCP.

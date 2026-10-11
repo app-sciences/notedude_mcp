@@ -123,10 +123,20 @@ For local emulation copy `.env.example` to `.env.local` and `.secret.local.examp
 6. Confirm Firestore security rules deny client access to `oauthClients`, `oauthGrants`,
    `oauthCodes`, `oauthTokens`, `rateLimits` and `users/{uid}/audioNotes`. NoteDude's existing
    rules do (they allow only `users/{uid}/notes`). This repository ships no rules file on purpose.
-7. Deploy:
+7. Deploy from an up-to-date `main` only. A checkout cut from a stale branch ships old code
+   over newer fixes (this reintroduced a broken sign-in page once, see #23):
 
    ```sh
+   git fetch origin && git switch --detach origin/main
    npx firebase-tools deploy --only functions:notedude-mcp,hosting:mcp
+   ```
+
+8. Smoke-test the live deployment after every deploy. It checks the discovery metadata, the
+   `/mcp` challenge, and that the sign-in page's Content-Security-Policy lets the Firebase Auth
+   popup load:
+
+   ```sh
+   npm run smoke -- https://<site-id>.web.app
    ```
 
 ### Automatic deployment
