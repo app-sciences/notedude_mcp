@@ -50,13 +50,14 @@ describe("NoteDude MCP server", () => {
     return { client, repository };
   }
 
-  it("advertises exactly the four specified tools", async () => {
+  it("advertises exactly the five specified tools", async () => {
     const { client } = await connect();
 
     const result = await client.listTools();
 
     expect(result.tools.map(({ name }) => name).sort()).toEqual([
       "create_audio_note",
+      "create_note",
       "list_notes",
       "list_notes_by_tag",
       "list_tasks_due_today",
@@ -106,6 +107,47 @@ describe("NoteDude MCP server", () => {
       tags: ["#idea"],
     });
     expect(repository.completions).toHaveLength(1);
+  });
+
+  it("creates a text note with tags through MCP", async () => {
+    const { client, repository } = await connect();
+
+    const result = await client.callTool({
+      name: "create_note",
+      arguments: { content: "Call Sam", tags: ["Work", "tasks-today"] },
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      note: {
+        id: "note-123",
+        content: "Call Sam\n\n#work #tasks-today",
+        title: "Call Sam",
+        pinned: false,
+        tag_pinned: false,
+        tags: ["#work", "#tasks-today"],
+        has_audio: false,
+      },
+    });
+    expect(repository.textWrites).toHaveLength(1);
+  });
+
+  it("reports an empty text note as an MCP tool error with a useful message", async () => {
+    const { client, repository } = await connect();
+
+    const result = await client.callTool({
+      name: "create_note",
+      arguments: { content: "   " },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([
+      expect.objectContaining({
+        type: "text",
+        text: expect.stringMatching(/content is required/i),
+      }),
+    ]);
+    expect(repository.textWrites).toEqual([]);
   });
 
   it("reports validation failures as MCP tool errors", async () => {

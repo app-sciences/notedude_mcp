@@ -94,6 +94,22 @@ version does not expose retry or deletion tools.
 Output includes the note id, processing status, summary, transcript, normalized tags, and a
 `gs://` source URI. It never returns audio bytes or a public download URL.
 
+### `create_note`
+
+Creates a plain text note, with no audio, storage, or AI involved. Input is `content`
+(required; trimmed; must not be empty; at most 100,000 characters including tags, which is the
+limit NoteDude's Firestore rules enforce) and optional `tags` (at most 20, `#` optional,
+normalized exactly as for `create_audio_note`). Tags are stored the way NoteDude stores them:
+inline in `content`, appended after a blank line, and a tag that the text already contains is
+not repeated. A note created with `tasks-today` is therefore returned by `list_tasks_due_today`
+immediately.
+
+The write is a create-only document with exactly the compatible fields (`content`, `pinned`,
+`tagPinned`, `createdAt`, `updatedAt`) and never overwrites an existing note. New notes are
+unpinned and not tag-pinned. Output is `{ note }` in the same shape the list tools return.
+Invalid or empty input is an MCP tool error and writes nothing. Edit, pin, and delete tools
+remain out of scope (#3).
+
 ### `list_notes`
 
 Lists compatible note records newest-updated first. Input supports `limit` (default 50,
@@ -164,7 +180,7 @@ Unit tests cover input decoding, MIME and tag validation, exact tag matching, ti
 processing order, successful persistence, and every post-upload failure stage. Repository and
 storage adapters are exercised against deterministic fakes.
 
-Integration tests connect an MCP client to the registered server, enumerate and call all four
+Integration tests connect an MCP client to the registered server, enumerate and call all five
 tools, and exercise the HTTP authentication/Streamable HTTP boundary. Production Firebase and
 OpenAI adapters are type-checked and tested with mocked SDK boundaries; credentials and live
 provider calls are not required. There is no browser UI, so Playwright is not applicable.
@@ -174,7 +190,10 @@ production build for pull requests and the protected main branch.
 
 ## Acceptance criteria
 
-- The four tools are discoverable and callable through MCP.
+- The five tools are discoverable and callable through MCP.
+- `create_note` stores text with its tags in NoteDude's inline format using only the
+  compatible fields, so the note is immediately visible to `list_notes_by_tag` and
+  `list_tasks_due_today`.
 - A successful create preserves byte-identical original audio and returns stored transcript
   and summary data.
 - A failure after upload leaves a traceable source object and failed record.

@@ -235,3 +235,125 @@ describe("NoteDudeService note queries", () => {
     expect(results.map(({ id }) => id)).toEqual(["newer", "today"]);
   });
 });
+
+describe("NoteDudeService.createNote", () => {
+  function textFixture() {
+    const repository = new FakeNoteRepository();
+    const storage = new FakeAudioSourceStore();
+    const ai = new FakeAiProcessor();
+    const service = new NoteDudeService({
+      userId: "user-1",
+      repository,
+      storage,
+      ai,
+      now: () => 1_700_000_000_000,
+    });
+    return { service, repository, storage, ai };
+  }
+
+  it("stores the text with normalized tags appended, in NoteDude's inline tag format", async () => {
+    const { service, repository } = textFixture();
+
+    const created = await service.createNote({
+      content: "  Call Sam about the contract  ",
+      tags: ["Work", "#tasks-today"],
+    });
+
+    expect(repository.textWrites).toEqual([
+      {
+        noteId: "note-123",
+        content: "Call Sam about the contract\n\n#work #tasks-today",
+        createdAt: 1_700_000_000_000,
+      },
+    ]);
+    expect(created).toEqual({
+      id: "note-123",
+      content: "Call Sam about the contract\n\n#work #tasks-today",
+      title: "Call Sam about the contract",
+      pinned: false,
+      tagPinned: false,
+      createdAt: 1_700_000_000_000,
+      updatedAt: 1_700_000_000_000,
+      hasAudio: false,
+      tags: ["#work", "#tasks-today"],
+    });
+  });
+
+  it("does not repeat a tag that the text already contains", async () => {
+    const { service, repository } = textFixture();
+
+    const created = await service.createNote({
+      content: "Plan the trip #Travel",
+      tags: ["travel", "home"],
+    });
+
+    expect(repository.textWrites[0]?.content).toBe(
+      "Plan the trip #Travel\n\n#home",
+    );
+    expect(created.tags).toEqual(["#travel", "#home"]);
+  });
+
+  it("stores text without tags exactly as written, apart from trimming", async () => {
+    const { service, repository } = textFixture();
+
+    await service.createNote({ content: "Just a thought\n" });
+
+    expect(repository.textWrites[0]?.content).toBe("Just a thought");
+  });
+
+  it("is a plain text write that never touches audio storage or AI", async () => {
+    const { service, storage, ai } = textFixture();
+    ai.onTranscribe = () => {
+      throw new Error("must not transcribe");
+    };
+    ai.onSummarize = () => {
+      throw new Error("must not summarize");
+    };
+
+    await service.createNote({ content: "No audio here" });
+
+    expect(storage.saved).toEqual([]);
+  });
+
+  it("rejects empty or whitespace-only text", async () => {
+    const { service, repository } = textFixture();
+
+    await expect(service.createNote({ content: "   \n " })).rejects.toThrow(
+      /content is required/i,
+    );
+    expect(repository.textWrites).toEqual([]);
+  });
+
+  it("rejects text that would exceed NoteDude's 100,000 character limit with its tags", async () => {
+    const { service, repository } = textFixture();
+
+    await expect(
+      service.createNote({ content: "a".repeat(100_001) }),
+    ).rejects.toThrow(/100000/);
+    await expect(
+      service.createNote({ content: "a".repeat(99_995), tags: ["longer"] }),
+    ).rejects.toThrow(/100000/);
+    await expect(
+      service.createNote({ content: "a".repeat(100_000) }),
+    ).resolves.toMatchObject({ id: "note-123" });
+    expect(repository.textWrites).toHaveLength(1);
+  });
+
+  it("rejects invalid tags before writing", async () => {
+    const { service, repository } = textFixture();
+
+    await expect(
+      service.createNote({ content: "Hello", tags: ["not a tag"] }),
+    ).rejects.toThrow(/invalid tag/i);
+    expect(repository.textWrites).toEqual([]);
+  });
+
+  it("surfaces repository failures without reporting success", async () => {
+    const { service, repository } = textFixture();
+    repository.createNoteError = new Error("firestore unavailable");
+
+    await expect(service.createNote({ content: "Hello" })).rejects.toThrow(
+      "firestore unavailable",
+    );
+  });
+});

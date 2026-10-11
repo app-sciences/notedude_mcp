@@ -38,6 +38,13 @@ export interface CreateProcessingAudioNote {
   createdAt: number;
 }
 
+export interface CreateTextNote {
+  noteId: string;
+  /** Final note content, tags already appended. */
+  content: string;
+  createdAt: number;
+}
+
 export interface CompleteAudioNote {
   noteId: string;
   source: StoredAudioSource;
@@ -65,6 +72,8 @@ export interface FailAudioNote {
 
 export interface NoteRepository {
   allocateId(): Promise<string>;
+  /** Creates a new note; must fail rather than overwrite an existing id. */
+  createNote(input: CreateTextNote): Promise<void>;
   createProcessingAudioNote(input: CreateProcessingAudioNote): Promise<void>;
   completeAudioNote(input: CompleteAudioNote): Promise<void>;
   failAudioNote(input: FailAudioNote): Promise<void>;

@@ -3,6 +3,7 @@ import type {
   AudioSourceStore,
   CompleteAudioNote,
   CreateProcessingAudioNote,
+  CreateTextNote,
   FailAudioNote,
   NoteRepository,
   StoredAudioSource,
@@ -80,8 +81,10 @@ export class FakeNoteRepository implements NoteRepository {
   notes: NoteRecord[] = [];
   nextId = "note-123";
   processingWrites: CreateProcessingAudioNote[] = [];
+  textWrites: CreateTextNote[] = [];
   completions: CompleteAudioNote[] = [];
   failures: FailAudioNote[] = [];
+  createNoteError?: Error;
   createError?: Error;
   completeError?: Error;
   failError?: Error;
@@ -101,6 +104,11 @@ export class FakeNoteRepository implements NoteRepository {
     this.onCreate?.();
     if (this.createError) throw this.createError;
     this.processingWrites.push(input);
+  }
+
+  async createNote(input: CreateTextNote): Promise<void> {
+    if (this.createNoteError) throw this.createNoteError;
+    this.textWrites.push(input);
   }
 
   async completeAudioNote(input: CompleteAudioNote): Promise<void> {

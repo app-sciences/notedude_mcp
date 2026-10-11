@@ -13,6 +13,16 @@ export interface NoteView extends NoteRecord {
   tags: string[];
 }
 
+/** NoteDude's Firestore rules reject note content longer than this. */
+export const MAX_NOTE_CONTENT_LENGTH = 100_000;
+
+export class NoteInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NoteInputError";
+  }
+}
+
 const TAG_PATTERN = /(^|[^a-z0-9_-])(#[a-z0-9_-]+)(?=$|[^a-z0-9_-])/gi;
 
 export function extractTags(content: string): string[] {

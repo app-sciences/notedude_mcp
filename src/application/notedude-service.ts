@@ -4,7 +4,11 @@ import {
   type EncodedAudioInput,
 } from "../domain/audio-input.js";
 import {
+  buildNoteContent,
+  extractTags,
   hasExactTag,
+  MAX_NOTE_CONTENT_LENGTH,
+  NoteInputError,
   toNoteView,
   type NoteRecord,
   type NoteView,
@@ -28,6 +32,11 @@ export interface CreatedAudioNote {
   transcript: string;
   summary: string;
   tags: string[];
+}
+
+export interface CreateNoteInput {
+  content: string;
+  tags?: string[];
 }
 
 export interface ListNotesInput {
@@ -183,6 +192,32 @@ export class NoteDudeService {
       summary,
       tags,
     };
+  }
+
+  async createNote(input: CreateNoteInput): Promise<NoteView> {
+    const body = input.content.trim();
+    if (body === "") throw new NoteInputError("content is required.");
+    const present = new Set(extractTags(body));
+    const tags = normalizeTags(input.tags).filter((tag) => !present.has(tag));
+    const content = buildNoteContent(body, tags);
+    if (content.length > MAX_NOTE_CONTENT_LENGTH) {
+      throw new NoteInputError(
+        `A note may contain at most ${MAX_NOTE_CONTENT_LENGTH} characters, including tags.`,
+      );
+    }
+
+    const noteId = await this.#repository.allocateId();
+    const createdAt = this.#now();
+    await this.#repository.createNote({ noteId, content, createdAt });
+    return toNoteView({
+      id: noteId,
+      content,
+      pinned: false,
+      tagPinned: false,
+      createdAt,
+      updatedAt: createdAt,
+      hasAudio: false,
+    });
   }
 
   async listNotes(input: ListNotesInput = {}): Promise<NoteView[]> {
