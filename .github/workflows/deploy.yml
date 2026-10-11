@@ -63,7 +63,7 @@ jobs:
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
           trap 'rm -f "$RUNNER_TEMP/sa.json"' EXIT
           npx firebase-tools target:apply hosting mcp "$FIREBASE_HOSTING_SITE" --project "$FIREBASE_PROJECT_ID"
-          npx firebase-tools deploy --only functions:notedudeMcp,hosting:mcp --project "$FIREBASE_PROJECT_ID" --non-interactive
+          npx firebase-tools deploy --only functions:notedude-mcp,hosting:mcp --project "$FIREBASE_PROJECT_ID" --non-interactive
       - name: Smoke test
         if: steps.config.outputs.configured == 'true'
         env:
