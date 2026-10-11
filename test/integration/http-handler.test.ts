@@ -520,6 +520,22 @@ describe("hardening", () => {
     expect(csp).not.toMatch(/script-src[^;]*https:\/\/www\.gstatic\.com(?!\/)/);
   });
 
+  it("allows the Google API script the Firebase sign-in popup loads, and nothing broader", async () => {
+    const { app } = build();
+    const response = await request(app)
+      .get("/oauth/authorize")
+      .query(query(await untrustedClient(app), untrusted));
+    const csp = response.headers["content-security-policy"] as string;
+    const scriptSrc =
+      csp
+        .split(";")
+        .map((directive) => directive.trim())
+        .find((directive) => directive.startsWith("script-src")) ?? "";
+    expect(scriptSrc).toContain("https://apis.google.com");
+    expect(scriptSrc).not.toMatch(/unsafe-|\*|\bdata:|https:(\s|$)/);
+    expect(csp).toContain("default-src 'none'");
+  });
+
   it("caps registrations globally, whatever the source address", async () => {
     const { app } = build({ limits: { registerGlobalPerHour: 3 } });
     const statuses: number[] = [];

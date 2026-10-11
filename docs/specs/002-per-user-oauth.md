@@ -188,8 +188,10 @@ Added after the security review of this change.
   no stack trace can reach a caller.
 - **Logging.** Authorization-code reuse, refresh-token reuse and bulk revocation are logged as
   security events. Events never contain codes, tokens or note content.
-- The sign-in page's `script-src` is pinned to the Firebase SDK path, and `client_id` values that
-  are not 43 url-safe characters are rejected before any database lookup.
+- The sign-in page's `script-src` is pinned to the nonce, the Firebase SDK path and
+  `https://apis.google.com` (the Google loader the Firebase Auth popup requires; without it the
+  popup stays blank, see #19), and `client_id` values that are not 43 url-safe characters are
+  rejected before any database lookup.
 
 ### Known limitations
 

@@ -21,7 +21,8 @@ export function contentSecurityPolicy(
 ): string {
   return [
     "default-src 'none'",
-    `script-src 'nonce-${nonce}' ${FIREBASE_SDK}/`,
+    // The Firebase Auth popup handshake loads Google's gapi loader.
+    `script-src 'nonce-${nonce}' ${FIREBASE_SDK}/ https://apis.google.com`,
     `style-src 'nonce-${nonce}'`,
     "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com",
     `frame-src https://${config.authDomain} https://accounts.google.com`,
