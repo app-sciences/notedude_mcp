@@ -7,6 +7,7 @@ import { createNoteDudeMcpServer } from "../../src/mcp/server.js";
 import {
   FakeAiProcessor,
   FakeAudioSourceStore,
+  FakeEntitlements,
   FakeNoteRepository,
 } from "../helpers/fakes.js";
 
@@ -19,6 +20,7 @@ describe("NoteDude MCP server", () => {
 
   async function connect() {
     const repository = new FakeNoteRepository();
+    const entitlements = new FakeEntitlements();
     repository.notes = [
       {
         id: "today-note",
@@ -35,6 +37,7 @@ describe("NoteDude MCP server", () => {
       repository,
       storage: new FakeAudioSourceStore(),
       ai: new FakeAiProcessor(),
+      entitlements,
     });
     const server = createNoteDudeMcpServer(service);
     const client = new Client({ name: "integration-test", version: "1.0.0" });
@@ -47,7 +50,7 @@ describe("NoteDude MCP server", () => {
     closers.push(async () => {
       await Promise.all([client.close(), server.close()]);
     });
-    return { client, repository };
+    return { client, repository, entitlements };
   }
 
   it("advertises exactly the five specified tools", async () => {
@@ -148,6 +151,65 @@ describe("NoteDude MCP server", () => {
       }),
     ]);
     expect(repository.textWrites).toEqual([]);
+  });
+
+  it("creates an audio note from an on-device transcript alone, on any plan", async () => {
+    const { client, repository, entitlements } = await connect();
+    entitlements.paid = false;
+
+    const result = await client.callTool({
+      name: "create_audio_note",
+      arguments: { transcript: "Call Sam", tags: ["tasks-today"] },
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      note_id: "note-123",
+      status: "ready",
+      source_uri: null,
+      transcript: "Call Sam",
+      summary: null,
+      tags: ["#tasks-today"],
+    });
+    expect(repository.textWrites[0]?.content).toBe("Call Sam\n\n#tasks-today");
+  });
+
+  it("tells a free user to send a transcript when they send audio alone", async () => {
+    const { client, repository, entitlements } = await connect();
+    entitlements.paid = false;
+
+    const result = await client.callTool({
+      name: "create_audio_note",
+      arguments: {
+        audio_base64: Buffer.from("audio bytes").toString("base64"),
+        mime_type: "audio/mpeg",
+      },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([
+      expect.objectContaining({
+        type: "text",
+        text: expect.stringMatching(/transcript/i),
+      }),
+    ]);
+    expect(repository.processingWrites).toEqual([]);
+  });
+
+  it("asks for audio or text when neither is sent", async () => {
+    const { client } = await connect();
+
+    const result = await client.callTool({
+      name: "create_audio_note",
+      arguments: {},
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([
+      expect.objectContaining({
+        text: expect.stringMatching(/audio_base64.*transcript/i),
+      }),
+    ]);
   });
 
   it("reports validation failures as MCP tool errors", async () => {

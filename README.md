@@ -5,11 +5,17 @@ NoteDude user through OAuth 2.1, and every request is served only from that user
 It preserves original audio in Cloud Storage, derives a transcript and summary with OpenAI,
 and exposes five stateless Streamable HTTP tools:
 
-- `create_audio_note`
+- `create_audio_note` (text transcribed on the device is accepted for free; audio sent alone
+  is transcribed by the server, a paid-plan feature, see below)
 - `create_note`
 - `list_notes`
 - `list_notes_by_tag`
 - `list_tasks_due_today`
+
+**Plans.** Server-side transcription needs `users/{uid}.plan` to be exactly `"paid"` in
+Firestore. Anything else, including a missing document, is the free plan, whose clients send
+the transcript from the phone's on-device model in `transcript`. Set it with the Admin SDK or
+the console (NoteDude's security rules do not let clients write that document).
 
 The durable behavior and data contract is in
 [`docs/specs/001-notedude-mcp-service.md`](docs/specs/001-notedude-mcp-service.md).

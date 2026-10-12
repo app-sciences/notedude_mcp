@@ -11,6 +11,7 @@ import OpenAI from "openai";
 import { FirebaseIdentityVerifier } from "./adapters/firebase-identity.js";
 import { FirebaseAudioSourceStore } from "./adapters/firebase-storage.js";
 import { FirestoreAccountDataStore } from "./adapters/firestore-account-data.js";
+import { FirestoreEntitlementReader } from "./adapters/firestore-entitlements.js";
 import { FirestoreNoteRepository } from "./adapters/firestore.js";
 import { FirestoreOAuthStore } from "./adapters/firestore-oauth-store.js";
 import { FirestoreRateLimitStore } from "./adapters/firestore-rate-limit-store.js";
@@ -90,6 +91,7 @@ function buildApp(): Express {
           repository: new FirestoreNoteRepository(firestore, uid),
           storage,
           ai,
+          entitlements: new FirestoreEntitlementReader(firestore),
           audioNoteGate: createAudioNoteGate(limiter, uid, {
             perUserPerDay: AUDIO_NOTES_PER_DAY,
             globalPerDay: GLOBAL_AUDIO_NOTES_PER_DAY,

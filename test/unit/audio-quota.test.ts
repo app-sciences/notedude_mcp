@@ -5,6 +5,7 @@ import { createNoteDudeMcpServer } from "../../src/mcp/server.js";
 import { RateLimitError } from "../../src/rate-limit.js";
 import {
   FakeAiProcessor,
+  FakeEntitlements,
   FakeAudioSourceStore,
   FakeNoteRepository,
 } from "../helpers/fakes.js";
@@ -23,6 +24,7 @@ function fixture(gate: () => Promise<void>) {
     repository,
     storage,
     ai,
+    entitlements: new FakeEntitlements(),
     audioNoteGate: gate,
   });
   return { service, storage, ai, repository };

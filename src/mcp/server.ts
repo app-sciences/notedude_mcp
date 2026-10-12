@@ -3,6 +3,7 @@ import * as z from "zod/v4";
 
 import {
   AudioNoteProcessingError,
+  PlanRequiredError,
   type NoteDudeService,
 } from "../application/notedude-service.js";
 import { AudioInputError } from "../domain/audio-input.js";
@@ -73,6 +74,7 @@ function errorResult(error: unknown) {
   const text =
     error instanceof AudioInputError ||
     error instanceof NoteInputError ||
+    error instanceof PlanRequiredError ||
     error instanceof AudioNoteProcessingError
       ? error.message
       : "The NoteDude operation failed.";
@@ -90,11 +92,21 @@ export function createNoteDudeMcpServer(service: NoteDudeService): McpServer {
     {
       title: "Create audio note",
       description:
-        "Preserve original audio, generate an AI transcript and summary, and create a NoteDude note.",
+        "Create a NoteDude note from a voice recording. Send the text in transcript, transcribed on the device (free): it is used as written. Optionally send audio_base64 and mime_type as well to keep the original audio. Audio alone is transcribed and summarized by the server, which is part of the paid plan.",
       inputSchema: {
-        audio_base64: z.string().describe("Original audio encoded as base64"),
+        transcript: z
+          .string()
+          .optional()
+          .describe(
+            "Text transcribed on the device. Used as the note, as written",
+          ),
+        audio_base64: z
+          .string()
+          .optional()
+          .describe("Original audio encoded as base64; needs mime_type"),
         mime_type: z
           .string()
+          .optional()
           .describe("Audio MIME type, for example audio/mpeg"),
         filename: z.string().optional().describe("Original display filename"),
         tags: z
@@ -106,17 +118,24 @@ export function createNoteDudeMcpServer(service: NoteDudeService): McpServer {
       outputSchema: {
         note_id: z.string(),
         status: z.literal("ready"),
-        source_uri: z.string(),
+        source_uri: z
+          .string()
+          .nullable()
+          .describe("Stored audio location, null when no audio was sent"),
         transcript: z.string(),
-        summary: z.string(),
+        summary: z
+          .string()
+          .nullable()
+          .describe("AI summary, null when the text was used as written"),
         tags: z.array(z.string()),
       },
     },
-    async ({ audio_base64, mime_type, filename, tags }) => {
+    async ({ transcript, audio_base64, mime_type, filename, tags }) => {
       try {
         const created = await service.createAudioNote({
-          audioBase64: audio_base64,
-          mimeType: mime_type,
+          ...(transcript === undefined ? {} : { transcript }),
+          ...(audio_base64 === undefined ? {} : { audioBase64: audio_base64 }),
+          ...(mime_type === undefined ? {} : { mimeType: mime_type }),
           ...(filename === undefined ? {} : { filename }),
           ...(tags === undefined ? {} : { tags }),
         });

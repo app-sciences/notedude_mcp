@@ -17,6 +17,7 @@ import {
 } from "../helpers/fake-oauth.js";
 import {
   FakeAiProcessor,
+  FakeEntitlements,
   FakeAudioSourceStore,
   FakeNoteRepository,
 } from "../helpers/fakes.js";
@@ -69,6 +70,7 @@ function build(
         repository: repositoryFor(uid),
         storage: new FakeAudioSourceStore(),
         ai: new FakeAiProcessor(),
+        entitlements: new FakeEntitlements(),
       }),
     );
   });
