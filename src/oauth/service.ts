@@ -15,6 +15,10 @@ const MAX_AUTH_AGE_SECONDS = 300;
 const MAX_REDIRECT_URIS = 10;
 const MAX_CLIENT_NAME = 200;
 const SCOPE = "notes";
+/** RFC 8693 token exchange, used by the mobile app to trade a Firebase ID token for MCP tokens. */
+const TOKEN_EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange";
+const ID_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:id_token";
+const ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token";
 
 export type OAuthErrorCode =
   | "invalid_request"
@@ -78,6 +82,8 @@ export interface TokenResponse {
   token_type: "Bearer";
   expires_in: number;
   scope: string;
+  /** Present only on a token-exchange response (RFC 8693). */
+  issued_token_type?: typeof ACCESS_TOKEN_TYPE;
 }
 
 export interface ValidatedAuthorizeRequest {
@@ -140,7 +146,11 @@ export class OAuthService {
       registration_endpoint: `${this.#base}/oauth/register`,
       revocation_endpoint: `${this.#base}/oauth/revoke`,
       response_types_supported: ["code"],
-      grant_types_supported: ["authorization_code", "refresh_token"],
+      grant_types_supported: [
+        "authorization_code",
+        "refresh_token",
+        TOKEN_EXCHANGE_GRANT,
+      ],
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
       scopes_supported: [SCOPE],
@@ -301,9 +311,12 @@ export class OAuthService {
     if (params.grant_type === "refresh_token") {
       return this.#exchangeRefresh(params);
     }
+    if (params.grant_type === TOKEN_EXCHANGE_GRANT) {
+      return this.#exchangeIdToken(params);
+    }
     throw new OAuthError(
       "unsupported_grant_type",
-      "grant_type must be authorization_code or refresh_token.",
+      "grant_type must be authorization_code, refresh_token or token-exchange.",
     );
   }
 
@@ -377,6 +390,57 @@ export class OAuthService {
       );
     }
     return this.#issueTokens(record);
+  }
+
+  /**
+   * Trades a Firebase ID token for MCP tokens, so an app that already signs the user in with
+   * Firebase needs no second sign-in. The user comes only from the verified token. Unlike the
+   * consent page this does not require a recent sign-in: a persisted mobile session
+   * legitimately authenticated long ago, and Firebase has already enforced the token's own
+   * one-hour lifetime and revocation.
+   */
+  async #exchangeIdToken(params: Params): Promise<TokenResponse> {
+    const { client_id, subject_token, subject_token_type } = params;
+    if (!client_id || !subject_token) {
+      throw new OAuthError(
+        "invalid_request",
+        "client_id and subject_token are required.",
+      );
+    }
+    if (subject_token_type !== ID_TOKEN_TYPE) {
+      throw new OAuthError(
+        "invalid_request",
+        "subject_token_type must be a Firebase ID token.",
+      );
+    }
+    const client = await this.#findClient(client_id);
+    if (!client) throw new OAuthError("invalid_client", "Unknown client.", 401);
+
+    let uid: string;
+    try {
+      uid = (await this.#identity.verifyIdToken(subject_token)).uid;
+    } catch {
+      throw new OAuthError(
+        "invalid_grant",
+        "The subject token could not be verified.",
+      );
+    }
+
+    const grantId = generateToken();
+    await this.#store.saveGrant({
+      grantId,
+      uid,
+      clientId: client.clientId,
+      createdAt: this.#now(),
+    });
+    return {
+      ...(await this.#issueTokens({
+        grantId,
+        uid,
+        clientId: client.clientId,
+      })),
+      issued_token_type: ACCESS_TOKEN_TYPE,
+    };
   }
 
   async #exchangeRefresh(params: Params): Promise<TokenResponse> {
