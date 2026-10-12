@@ -4,11 +4,25 @@ import type {
   CompleteAudioNote,
   CreateProcessingAudioNote,
   CreateTextNote,
+  EntitlementReader,
   FailAudioNote,
   NoteRepository,
   StoredAudioSource,
 } from "../../src/application/ports.js";
 import type { NoteRecord } from "../../src/domain/note.js";
+
+/** Defaults to a paid user so existing audio-transcription scenarios keep their meaning. */
+export class FakeEntitlements implements EntitlementReader {
+  paid = true;
+  failWith?: Error;
+  checks: string[] = [];
+
+  async isPaid(userId: string): Promise<boolean> {
+    this.checks.push(userId);
+    if (this.failWith) throw this.failWith;
+    return this.paid;
+  }
+}
 
 export class FakeAudioSourceStore implements AudioSourceStore {
   readonly saved: Array<{

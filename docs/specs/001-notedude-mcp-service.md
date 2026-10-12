@@ -60,15 +60,33 @@ Input:
 
 | Field          | Type     | Required | Rules                                                      |
 | -------------- | -------- | -------- | ---------------------------------------------------------- |
-| `audio_base64` | string   | yes      | Canonical or unpadded base64; decoded size at most 20 MiB  |
-| `mime_type`    | string   | yes      | One of the configured supported audio MIME types           |
+| `transcript`   | string   | one of   | Text transcribed on the device; used as written            |
+| `audio_base64` | string   | one of   | Canonical or unpadded base64; decoded size at most 20 MiB  |
+| `mime_type`    | string   | with it  | One of the configured supported audio MIME types           |
 | `filename`     | string   | no       | Display/input filename only; path components are discarded |
 | `tags`         | string[] | no       | At most 20 unique tags, with or without `#`                |
 
-Tags are normalized to lower-case `#[a-z0-9_-]+`. Empty audio, malformed base64, unsupported
-MIME types, invalid tags, and oversized audio are rejected before persistence.
+At least one of `transcript` and `audio_base64` is required. Tags are normalized to lower-case
+`#[a-z0-9_-]+`. Empty audio, malformed base64, unsupported MIME types, invalid tags, oversized
+audio, and text that with its tags exceeds 100,000 characters are rejected before persistence.
 
-Processing order:
+What is sent decides where transcription happens and who may do it:
+
+| Sent                   | Result                                                                                                                                                | Server AI | Plan |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ---- |
+| `transcript` only      | A note whose content is the text as written plus tags, created exactly like `create_note`. No audio, no audio metadata, no audio quota.               | none      | any  |
+| audio and `transcript` | The original audio is stored and the text is the transcript and the note content, as written plus tags. Server transcription and summary are skipped. | none      | any  |
+| `audio_base64` only    | The processing order below: store, transcribe, summarize.                                                                                             | OpenAI    | paid |
+
+This is how the free tier works: the phone's on-device model transcribes and the client sends
+the text, while paid users may send audio and have the server transcribe it. The plan is
+`users/{uid}.plan`, read with the Admin SDK; only the exact string `paid` is the paid plan, and
+a missing document, any other value, or a read failure is the free plan (fail closed). NoteDude's
+security rules do not match that document, so clients cannot set their own plan. Audio alone from
+a free user is refused with a message telling the client to send `transcript`, before anything is
+stored, transcribed, or counted against the audio quota.
+
+Processing order for audio with no `transcript`:
 
 1. Allocate a Firestore note id.
 2. Save the exact decoded bytes to
@@ -92,7 +110,10 @@ returns an MCP error containing the note id but no secret or raw provider respon
 version does not expose retry or deletion tools.
 
 Output includes the note id, processing status, summary, transcript, normalized tags, and a
-`gs://` source URI. It never returns audio bytes or a public download URL.
+`gs://` source URI. `source_uri` is null when no audio was sent, and `summary` is null whenever
+the text was supplied as written. When the client supplies the transcript, the audio metadata
+records the models as `client` and `none`. It never returns audio bytes or a public download
+URL.
 
 ### `create_note`
 

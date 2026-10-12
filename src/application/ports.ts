@@ -70,6 +70,11 @@ export interface FailAudioNote {
   failedAt: number;
 }
 
+/** Whether a user may use paid features such as server-side audio transcription. */
+export interface EntitlementReader {
+  isPaid(userId: string): Promise<boolean>;
+}
+
 export interface NoteRepository {
   allocateId(): Promise<string>;
   /** Creates a new note; must fail rather than overwrite an existing id. */

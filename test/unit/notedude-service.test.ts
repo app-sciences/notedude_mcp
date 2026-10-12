@@ -8,6 +8,7 @@ import type { NoteRecord } from "../../src/domain/note.js";
 import {
   FakeAiProcessor,
   FakeAudioSourceStore,
+  FakeEntitlements,
   FakeNoteRepository,
 } from "../helpers/fakes.js";
 
@@ -15,13 +16,15 @@ function createFixture() {
   const repository = new FakeNoteRepository();
   const storage = new FakeAudioSourceStore();
   const ai = new FakeAiProcessor();
+  const entitlements = new FakeEntitlements();
   const service = new NoteDudeService({
     userId: "user-1",
     repository,
     storage,
     ai,
+    entitlements,
   });
-  return { service, repository, storage, ai };
+  return { service, repository, storage, ai, entitlements };
 }
 
 function note(
@@ -241,14 +244,16 @@ describe("NoteDudeService.createNote", () => {
     const repository = new FakeNoteRepository();
     const storage = new FakeAudioSourceStore();
     const ai = new FakeAiProcessor();
+    const entitlements = new FakeEntitlements();
     const service = new NoteDudeService({
       userId: "user-1",
       repository,
       storage,
       ai,
+      entitlements,
       now: () => 1_700_000_000_000,
     });
-    return { service, repository, storage, ai };
+    return { service, repository, storage, ai, entitlements };
   }
 
   it("stores the text with normalized tags appended, in NoteDude's inline tag format", async () => {

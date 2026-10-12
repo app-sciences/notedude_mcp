@@ -1,8 +1,4 @@
-import {
-  decodeAudioInput,
-  normalizeTags,
-  type EncodedAudioInput,
-} from "../domain/audio-input.js";
+import { decodeAudioInput, normalizeTags } from "../domain/audio-input.js";
 import {
   buildNoteContent,
   extractTags,
@@ -17,20 +13,31 @@ import type {
   AiProcessor,
   AudioNoteFailureStage,
   AudioSourceStore,
+  EntitlementReader,
   NoteRepository,
   StoredAudioSource,
 } from "./ports.js";
 
-export interface CreateAudioNoteInput extends EncodedAudioInput {
+/**
+ * Audio, text, or both. Text is a transcript produced on the device (the free path) and is
+ * used as written; audio alone is transcribed and summarized by the server (paid).
+ */
+export interface CreateAudioNoteInput {
+  audioBase64?: string;
+  mimeType?: string;
+  filename?: string;
+  transcript?: string;
   tags?: string[];
 }
 
 export interface CreatedAudioNote {
   noteId: string;
   status: "ready";
-  sourceUri: string;
+  /** Null when no audio was sent. */
+  sourceUri: string | null;
   transcript: string;
-  summary: string;
+  /** Null when the text was supplied as written and no summary was generated. */
+  summary: string | null;
   tags: string[];
 }
 
@@ -58,11 +65,21 @@ export class AudioNoteProcessingError extends Error {
   }
 }
 
+export class PlanRequiredError extends Error {
+  constructor() {
+    super(
+      "Transcribing audio on the server is part of the paid plan. Transcribe on the device and send the text in transcript, optionally together with the audio.",
+    );
+    this.name = "PlanRequiredError";
+  }
+}
+
 export interface NoteDudeServiceDependencies {
   userId: string;
   repository: NoteRepository;
   storage: AudioSourceStore;
   ai: AiProcessor;
+  entitlements: EntitlementReader;
   now?: () => number;
   /** Called once per accepted audio note, before any storage or AI work. May throw. */
   audioNoteGate?: () => Promise<void>;
@@ -92,6 +109,7 @@ export class NoteDudeService {
   readonly #repository: NoteRepository;
   readonly #storage: AudioSourceStore;
   readonly #ai: AiProcessor;
+  readonly #entitlements: EntitlementReader;
   readonly #now: () => number;
   readonly #audioNoteGate: () => Promise<void>;
 
@@ -102,6 +120,7 @@ export class NoteDudeService {
     this.#repository = dependencies.repository;
     this.#storage = dependencies.storage;
     this.#ai = dependencies.ai;
+    this.#entitlements = dependencies.entitlements;
     this.#now = dependencies.now ?? Date.now;
     this.#audioNoteGate = dependencies.audioNoteGate ?? (async () => {});
   }
@@ -109,8 +128,29 @@ export class NoteDudeService {
   async createAudioNote(
     input: CreateAudioNoteInput,
   ): Promise<CreatedAudioNote> {
-    const audio = decodeAudioInput(input);
+    const text = input.transcript?.trim() ?? "";
+    if (input.audioBase64 === undefined) {
+      if (text === "") {
+        throw new NoteInputError(
+          "Send audio_base64 with mime_type, text in transcript, or both.",
+        );
+      }
+      return this.#createFromText(text, input.tags);
+    }
+
+    const audio = decodeAudioInput({
+      audioBase64: input.audioBase64,
+      mimeType: input.mimeType ?? "",
+      ...(input.filename === undefined ? {} : { filename: input.filename }),
+    });
     const tags = normalizeTags(input.tags);
+    if (text === "") {
+      await this.#requirePaidPlan();
+    } else if (buildNoteContent(text, tags).length > MAX_NOTE_CONTENT_LENGTH) {
+      throw new NoteInputError(
+        `A note may contain at most ${MAX_NOTE_CONTENT_LENGTH} characters, including tags.`,
+      );
+    }
     await this.#audioNoteGate();
     const noteId = await this.#repository.allocateId();
 
@@ -140,30 +180,40 @@ export class NoteDudeService {
       throw new AudioNoteProcessingError(noteId, "persistence");
     }
 
+    // Text from the device is used as written; the server transcribes only when none was sent.
     let transcript: string;
-    try {
-      transcript = nonEmptyDerivedText(
-        await this.#ai.transcribe({
-          bytes: audio.bytes,
-          mimeType: audio.mimeType,
-          filename: audio.filename,
-        }),
-        "transcript",
-      );
-    } catch {
-      await this.#recordFailure(noteId, source, tags, "transcription");
-      throw new AudioNoteProcessingError(noteId, "transcription");
-    }
+    let generatedSummary: string | null = null;
+    let models = { transcription: "client", summary: "none" };
+    if (text !== "") {
+      transcript = text;
+    } else {
+      try {
+        transcript = nonEmptyDerivedText(
+          await this.#ai.transcribe({
+            bytes: audio.bytes,
+            mimeType: audio.mimeType,
+            filename: audio.filename,
+          }),
+          "transcript",
+        );
+      } catch {
+        await this.#recordFailure(noteId, source, tags, "transcription");
+        throw new AudioNoteProcessingError(noteId, "transcription");
+      }
 
-    let summary: string;
-    try {
-      summary = nonEmptyDerivedText(
-        await this.#ai.summarize(transcript),
-        "summary",
-      );
-    } catch {
-      await this.#recordFailure(noteId, source, tags, "summarization");
-      throw new AudioNoteProcessingError(noteId, "summarization");
+      try {
+        generatedSummary = nonEmptyDerivedText(
+          await this.#ai.summarize(transcript),
+          "summary",
+        );
+      } catch {
+        await this.#recordFailure(noteId, source, tags, "summarization");
+        throw new AudioNoteProcessingError(noteId, "summarization");
+      }
+      models = {
+        transcription: this.#ai.transcriptionModel,
+        summary: this.#ai.summaryModel,
+      };
     }
 
     try {
@@ -172,11 +222,8 @@ export class NoteDudeService {
         source,
         tags,
         transcript,
-        summary,
-        models: {
-          transcription: this.#ai.transcriptionModel,
-          summary: this.#ai.summaryModel,
-        },
+        summary: generatedSummary ?? transcript,
+        models,
         completedAt: this.#now(),
       });
     } catch {
@@ -189,9 +236,35 @@ export class NoteDudeService {
       status: "ready",
       sourceUri: source.uri,
       transcript,
-      summary,
+      summary: generatedSummary,
       tags,
     };
+  }
+
+  async #createFromText(
+    text: string,
+    tags: string[] | undefined,
+  ): Promise<CreatedAudioNote> {
+    const created = await this.createNote({
+      content: text,
+      ...(tags === undefined ? {} : { tags }),
+    });
+    return {
+      noteId: created.id,
+      status: "ready",
+      sourceUri: null,
+      transcript: text,
+      summary: null,
+      tags: created.tags,
+    };
+  }
+
+  /** Fails closed: an unreadable plan is treated as the free plan. */
+  async #requirePaidPlan(): Promise<void> {
+    const paid = await this.#entitlements
+      .isPaid(this.#userId)
+      .catch(() => false);
+    if (!paid) throw new PlanRequiredError();
   }
 
   async createNote(input: CreateNoteInput): Promise<NoteView> {
