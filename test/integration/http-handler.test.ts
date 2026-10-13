@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import request from "supertest";
+import { request, serve } from "../helpers/http.js";
 import { describe, expect, it, vi } from "vitest";
 
 import { createApp } from "../../src/app.js";
@@ -33,7 +33,7 @@ function field<T = string>(response: { body: unknown }, name: string): T {
 
 const ACCEPT = "application/json, text/event-stream";
 
-function build(
+async function build(
   options: {
     limits?: {
       mcpPerHour?: number;
@@ -92,11 +92,12 @@ function build(
     },
     trustProxyHops: 1,
   });
+  await serve(app);
   return { app, createServer, constructed, repositoryFor, accountStore, store };
 }
 
 async function connect(
-  app: ReturnType<typeof build>["app"],
+  app: Awaited<ReturnType<typeof build>>["app"],
   idToken: string,
 ): Promise<{ accessToken: string; refreshToken: string; clientId: string }> {
   const registered = await request(app)
@@ -141,7 +142,7 @@ async function connect(
 }
 
 function callTool(
-  app: ReturnType<typeof build>["app"],
+  app: Awaited<ReturnType<typeof build>>["app"],
   accessToken: string,
   name: string,
   args: Record<string, unknown> = {},
@@ -160,7 +161,7 @@ function callTool(
 
 describe("discovery", () => {
   it("serves protected resource and authorization server metadata", async () => {
-    const { app } = build();
+    const { app } = await build();
     const resource = await request(app).get(
       "/.well-known/oauth-protected-resource",
     );
@@ -182,7 +183,7 @@ describe("MCP bearer authentication", () => {
   ])(
     "rejects %s with a resource_metadata challenge before building a server",
     async (_name, authorization) => {
-      const { app, createServer } = build();
+      const { app, createServer } = await build();
       const operation = request(app).post("/mcp").set("Accept", ACCEPT);
       if (authorization) operation.set("Authorization", authorization);
 
@@ -201,7 +202,7 @@ describe("MCP bearer authentication", () => {
   );
 
   it("rejects the static shared secret scheme of the previous version", async () => {
-    const { app, createServer } = build();
+    const { app, createServer } = await build();
     const response = await request(app)
       .post("/mcp")
       .set("Authorization", "Bearer correct-token")
@@ -211,7 +212,7 @@ describe("MCP bearer authentication", () => {
   });
 
   it("rate limits per user with Retry-After and builds no server", async () => {
-    const { app, createServer } = build({ limits: { mcpPerHour: 1 } });
+    const { app, createServer } = await build({ limits: { mcpPerHour: 1 } });
     const { accessToken } = await connect(app, "token-alice");
     const first = await callTool(app, accessToken, "list_notes");
     expect(first.status).toBe(200);
@@ -227,7 +228,7 @@ describe("MCP bearer authentication", () => {
 
 describe("tenant isolation", () => {
   it("serves each user only their own notes through the HTTP boundary", async () => {
-    const { app, repositoryFor, constructed } = build();
+    const { app, repositoryFor, constructed } = await build();
     repositoryFor("alice").notes = [
       {
         id: "a1",
@@ -264,7 +265,7 @@ describe("tenant isolation", () => {
   });
 
   it("ignores a uid supplied as a tool argument", async () => {
-    const { app, repositoryFor, constructed } = build();
+    const { app, repositoryFor, constructed } = await build();
     repositoryFor("bob").notes = [
       {
         id: "b1",
@@ -288,7 +289,7 @@ describe("tenant isolation", () => {
   });
 
   it("stops serving a user whose grants were revoked", async () => {
-    const { app } = build();
+    const { app } = await build();
     const alice = await connect(app, "token-alice");
     const revoke = await request(app)
       .post("/oauth/revoke")
@@ -303,7 +304,7 @@ describe("tenant isolation", () => {
 });
 
 describe("authorization endpoint", () => {
-  async function client(app: ReturnType<typeof build>["app"]) {
+  async function client(app: Awaited<ReturnType<typeof build>>["app"]) {
     const registered = await request(app)
       .post("/oauth/register")
       .send({ client_name: "<b>Evil</b>", redirect_uris: [REDIRECT] });
@@ -321,7 +322,7 @@ describe("authorization endpoint", () => {
   });
 
   it("renders a hardened sign-in page and escapes the client name", async () => {
-    const { app } = build();
+    const { app } = await build();
     const response = await request(app)
       .get("/oauth/authorize")
       .query(query(await client(app)));
@@ -341,7 +342,7 @@ describe("authorization endpoint", () => {
   });
 
   it("shows an error page and never redirects for an unregistered redirect_uri", async () => {
-    const { app } = build();
+    const { app } = await build();
     const response = await request(app)
       .get("/oauth/authorize")
       .query(query(await client(app), { redirect_uri: "https://evil.com/cb" }));
@@ -350,7 +351,7 @@ describe("authorization endpoint", () => {
   });
 
   it("redirects other errors to the registered redirect_uri with state", async () => {
-    const { app } = build();
+    const { app } = await build();
     const response = await request(app)
       .get("/oauth/authorize")
       .query(query(await client(app), { code_challenge_method: "plain" }));
@@ -362,7 +363,7 @@ describe("authorization endpoint", () => {
   });
 
   it("rejects completion from a foreign origin", async () => {
-    const { app } = build();
+    const { app } = await build();
     const clientId = await client(app);
     const response = await request(app)
       .post("/oauth/authorize/complete")
@@ -372,7 +373,7 @@ describe("authorization endpoint", () => {
   });
 
   it("rejects completion with a forged ID token", async () => {
-    const { app } = build();
+    const { app } = await build();
     const clientId = await client(app);
     const response = await request(app)
       .post("/oauth/authorize/complete")
@@ -385,7 +386,7 @@ describe("authorization endpoint", () => {
 
 describe("token and registration endpoints", () => {
   it("returns RFC 6749 errors", async () => {
-    const { app } = build();
+    const { app } = await build();
     const response = await request(app)
       .post("/oauth/token")
       .type("form")
@@ -395,7 +396,7 @@ describe("token and registration endpoints", () => {
   });
 
   it("returns invalid_redirect_uri for an insecure redirect", async () => {
-    const { app } = build();
+    const { app } = await build();
     const response = await request(app)
       .post("/oauth/register")
       .send({ redirect_uris: ["http://evil.com/cb"] });
@@ -404,7 +405,7 @@ describe("token and registration endpoints", () => {
   });
 
   it("rate limits registration per source address", async () => {
-    const { app } = build();
+    const { app } = await build();
     let last = 201;
     for (let index = 0; index < 25; index += 1) {
       last = (
@@ -419,7 +420,7 @@ describe("token and registration endpoints", () => {
 
 describe("DELETE /account/audio-data", () => {
   it("requires authentication", async () => {
-    const { app, accountStore } = build();
+    const { app, accountStore } = await build();
     const response = await request(app)
       .delete("/account/audio-data")
       .send({ confirm: "delete-my-audio-data" });
@@ -428,7 +429,7 @@ describe("DELETE /account/audio-data", () => {
   });
 
   it("requires the confirmation body", async () => {
-    const { app, accountStore } = build();
+    const { app, accountStore } = await build();
     const alice = await connect(app, "token-alice");
     const response = await request(app)
       .delete("/account/audio-data")
@@ -439,7 +440,7 @@ describe("DELETE /account/audio-data", () => {
   });
 
   it("deletes only the caller's audio data and revokes their grants", async () => {
-    const { app, accountStore } = build();
+    const { app, accountStore } = await build();
     const alice = await connect(app, "token-alice");
     const bob = await connect(app, "token-bob");
 
@@ -462,7 +463,9 @@ describe("DELETE /account/audio-data", () => {
 describe("hardening", () => {
   const untrusted = "https://example.com/cb";
 
-  async function untrustedClient(app: ReturnType<typeof build>["app"]) {
+  async function untrustedClient(
+    app: Awaited<ReturnType<typeof build>>["app"],
+  ) {
     const registered = await request(app)
       .post("/oauth/register")
       .send({ client_name: "Claude", redirect_uris: [untrusted] });
@@ -479,7 +482,7 @@ describe("hardening", () => {
   });
 
   it("labels an untrusted client and shows where approval will send the user", async () => {
-    const { app } = build();
+    const { app } = await build();
     const response = await request(app)
       .get("/oauth/authorize")
       .query(query(await untrustedClient(app), untrusted));
@@ -488,7 +491,7 @@ describe("hardening", () => {
   });
 
   it("does not label the allowlisted claude.ai callback as unverified", async () => {
-    const { app } = build();
+    const { app } = await build();
     const registered = await request(app)
       .post("/oauth/register")
       .send({ client_name: "Claude", redirect_uris: [REDIRECT] });
@@ -500,7 +503,7 @@ describe("hardening", () => {
   });
 
   it("never redirects an untrusted client, even for a parameter error", async () => {
-    const { app } = build();
+    const { app } = await build();
     const response = await request(app)
       .get("/oauth/authorize")
       .query(
@@ -513,7 +516,7 @@ describe("hardening", () => {
   });
 
   it("pins the script source to the Firebase SDK path", async () => {
-    const { app } = build();
+    const { app } = await build();
     const response = await request(app)
       .get("/oauth/authorize")
       .query(query(await untrustedClient(app), untrusted));
@@ -523,7 +526,7 @@ describe("hardening", () => {
   });
 
   it("allows the Google API script the Firebase sign-in popup loads, and nothing broader", async () => {
-    const { app } = build();
+    const { app } = await build();
     const response = await request(app)
       .get("/oauth/authorize")
       .query(query(await untrustedClient(app), untrusted));
@@ -539,7 +542,7 @@ describe("hardening", () => {
   });
 
   it("caps registrations globally, whatever the source address", async () => {
-    const { app } = build({ limits: { registerGlobalPerHour: 3 } });
+    const { app } = await build({ limits: { registerGlobalPerHour: 3 } });
     const statuses: number[] = [];
     for (let index = 0; index < 5; index += 1) {
       statuses.push(
@@ -555,7 +558,7 @@ describe("hardening", () => {
   });
 
   it("rate limits the token endpoint per client", async () => {
-    const { app } = build({ limits: { tokenPerClientPerMinute: 2 } });
+    const { app } = await build({ limits: { tokenPerClientPerMinute: 2 } });
     const statuses: number[] = [];
     for (let index = 0; index < 4; index += 1) {
       statuses.push(
@@ -576,7 +579,7 @@ describe("hardening", () => {
   });
 
   it("rate limits the authorization page per address", async () => {
-    const { app } = build();
+    const { app } = await build();
     let last = 0;
     for (let index = 0; index < 70; index += 1) {
       last = (await request(app).get("/oauth/authorize")).status;
@@ -585,7 +588,7 @@ describe("hardening", () => {
   });
 
   it("rate limits unauthenticated MCP requests per address before any lookup", async () => {
-    const { app } = build();
+    const { app } = await build();
     let last = 0;
     for (let index = 0; index < 320; index += 1) {
       last = (
@@ -599,7 +602,7 @@ describe("hardening", () => {
   });
 
   it("returns a generic JSON error for malformed bodies, with no stack trace", async () => {
-    const { app } = build();
+    const { app } = await build();
     const response = await request(app)
       .post("/oauth/register")
       .set("Content-Type", "application/json")
@@ -612,7 +615,7 @@ describe("hardening", () => {
 
 describe("mobile sign-in by Firebase ID token exchange", () => {
   async function exchangeForTokens(
-    app: ReturnType<typeof build>["app"],
+    app: Awaited<ReturnType<typeof build>>["app"],
     idToken: string,
   ) {
     const registered = await request(app)
@@ -633,7 +636,7 @@ describe("mobile sign-in by Firebase ID token exchange", () => {
   }
 
   it("lets a signed-in phone create a free on-device note end to end", async () => {
-    const { app, repositoryFor } = build();
+    const { app, repositoryFor } = await build();
     const { response } = await exchangeForTokens(app, "token-alice");
     expect(response.status).toBe(200);
     expect(response.headers["cache-control"]).toBe("no-store");
@@ -651,7 +654,7 @@ describe("mobile sign-in by Firebase ID token exchange", () => {
   });
 
   it("does not let one user's ID token reach another user's data", async () => {
-    const { app, constructed } = build();
+    const { app, constructed } = await build();
     const { response } = await exchangeForTokens(app, "token-bob");
 
     await callTool(app, field(response, "access_token"), "list_notes");
@@ -660,7 +663,7 @@ describe("mobile sign-in by Firebase ID token exchange", () => {
   });
 
   it("answers a bad ID token with invalid_grant", async () => {
-    const { app } = build();
+    const { app } = await build();
     const { response } = await exchangeForTokens(app, "forged");
 
     expect(response.status).toBe(400);
@@ -669,7 +672,7 @@ describe("mobile sign-in by Firebase ID token exchange", () => {
   });
 
   it("accepts a real-sized ID token within the token endpoint body limit", async () => {
-    const { app } = build();
+    const { app } = await build();
     const big = "t".repeat(2_000);
     const { response } = await exchangeForTokens(app, big);
 
