@@ -609,3 +609,72 @@ describe("hardening", () => {
     expect(response.body).toEqual({ error: "invalid_request" });
   });
 });
+
+describe("mobile sign-in by Firebase ID token exchange", () => {
+  async function exchangeForTokens(
+    app: ReturnType<typeof build>["app"],
+    idToken: string,
+  ) {
+    const registered = await request(app)
+      .post("/oauth/register")
+      .send({
+        client_name: "NoteDude Mobile",
+        redirect_uris: ["http://127.0.0.1/notedude-mobile"],
+      });
+    expect(registered.status).toBe(201);
+    const clientId = field(registered, "client_id");
+    const response = await request(app).post("/oauth/token").type("form").send({
+      grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+      client_id: clientId,
+      subject_token: idToken,
+      subject_token_type: "urn:ietf:params:oauth:token-type:id_token",
+    });
+    return { response, clientId };
+  }
+
+  it("lets a signed-in phone create a free on-device note end to end", async () => {
+    const { app, repositoryFor } = build();
+    const { response } = await exchangeForTokens(app, "token-alice");
+    expect(response.status).toBe(200);
+    expect(response.headers["cache-control"]).toBe("no-store");
+
+    const created = await callTool(
+      app,
+      field(response, "access_token"),
+      "create_audio_note",
+      { transcript: "Buy coffee beans", tags: ["tasks-today"] },
+    );
+
+    expect(created.status).toBe(200);
+    expect(JSON.stringify(created.body)).toContain("Buy coffee beans");
+    expect(repositoryFor("bob")).toBeDefined();
+  });
+
+  it("does not let one user's ID token reach another user's data", async () => {
+    const { app, constructed } = build();
+    const { response } = await exchangeForTokens(app, "token-bob");
+
+    await callTool(app, field(response, "access_token"), "list_notes");
+
+    expect(constructed).toEqual(["bob"]);
+  });
+
+  it("answers a bad ID token with invalid_grant", async () => {
+    const { app } = build();
+    const { response } = await exchangeForTokens(app, "forged");
+
+    expect(response.status).toBe(400);
+    expect(field(response, "error")).toBe("invalid_grant");
+    expect(JSON.stringify(response.body)).not.toContain("forged");
+  });
+
+  it("accepts a real-sized ID token within the token endpoint body limit", async () => {
+    const { app } = build();
+    const big = "t".repeat(2_000);
+    const { response } = await exchangeForTokens(app, big);
+
+    // Unknown token, but it must be judged, not rejected as too large.
+    expect(response.status).toBe(400);
+    expect(field(response, "error")).toBe("invalid_grant");
+  });
+});

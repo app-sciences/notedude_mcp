@@ -47,16 +47,25 @@ user id comes only from the verified token. There is no shared secret and no use
 configuration or tool arguments. See
 [`docs/specs/002-per-user-oauth.md`](docs/specs/002-per-user-oauth.md).
 
-| Endpoint                                  | Purpose                                  |
-| ----------------------------------------- | ---------------------------------------- |
-| `/.well-known/oauth-protected-resource`   | RFC 9728 resource metadata               |
-| `/.well-known/oauth-authorization-server` | RFC 8414 server metadata                 |
-| `POST /oauth/register`                    | RFC 7591 dynamic client registration     |
-| `GET /oauth/authorize`                    | Firebase sign-in and approval page       |
-| `POST /oauth/token`                       | Code and refresh-token exchange (PKCE)   |
-| `POST /oauth/revoke`                      | RFC 7009 revocation                      |
-| `/mcp`                                    | The MCP endpoint (bearer token required) |
-| `DELETE /account/audio-data`              | Delete the caller's audio-derived data   |
+| Endpoint                                  | Purpose                                            |
+| ----------------------------------------- | -------------------------------------------------- |
+| `/.well-known/oauth-protected-resource`   | RFC 9728 resource metadata                         |
+| `/.well-known/oauth-authorization-server` | RFC 8414 server metadata                           |
+| `POST /oauth/register`                    | RFC 7591 dynamic client registration               |
+| `GET /oauth/authorize`                    | Firebase sign-in and approval page                 |
+| `POST /oauth/token`                       | Code, refresh-token and Firebase ID token exchange |
+| `POST /oauth/revoke`                      | RFC 7009 revocation                                |
+| `/mcp`                                    | The MCP endpoint (bearer token required)           |
+| `DELETE /account/audio-data`              | Delete the caller's audio-derived data             |
+
+Native apps that already sign the user in with Firebase can skip the browser: register once at
+`/oauth/register`, then `POST /oauth/token` with `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`,
+`client_id`, `subject_token=<Firebase ID token>` and
+`subject_token_type=urn:ietf:params:oauth:token-type:id_token`. The response is the same access and
+refresh token pair, and the refresh token rotates like any other. The user comes only from the
+verified ID token. The consent page's five-minute sign-in freshness rule does not apply, because a
+persisted mobile session authenticated long ago; Firebase still enforces the token's own lifetime
+and revocation.
 
 Limits: 600 MCP requests per hour and 30 audio notes per day per user (plus a service-wide cap of
 2000 per day), 20 MiB per audio file, at most 10 function instances with concurrency 4. The
