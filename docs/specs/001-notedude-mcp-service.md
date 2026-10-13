@@ -115,6 +115,30 @@ the text was supplied as written. When the client supplies the transcript, the a
 records the models as `client` and `none`. It never returns audio bytes or a public download
 URL.
 
+#### Spoken tags
+
+A voice note can name its tag aloud. When the transcript, whether from the phone or from the
+server, contains "pound pound" (any case, punctuation or a hyphen between the words allowed),
+the **last** occurrence marks the tag and everything after it is the tag phrase. The phrase is
+expected to be the last thing in the note, and it is removed from the note body.
+
+1. The phrase is lower-cased, diacritics are folded, and it is split into words on anything
+   that is not `a-z` or `0-9`.
+2. If the words, ignoring case and separators, are the same as an existing tag, that tag is
+   reused (`tasks today`, `#tasks-today` and `#tasks_today` are one key). Several matching tags
+   resolve to the most used, then the alphabetically first. Existing tags come from the user's
+   notes, including archived ones.
+3. Otherwise a new tag `#word1-word2` is created, lower-case and hyphen separated.
+4. The tag is merged with any explicit `tags` without duplicates. If only the tag was spoken,
+   the note content is just the tag.
+
+A marker with no words after it, or with more than 10 words, is not a tag and the text is left
+exactly as spoken. For audio transcribed by the server, the phrase is removed before the summary
+is generated. The returned `transcript` and the stored audio metadata keep the words as spoken.
+The user's notes are read only when a marker is present, and if that read fails a new tag is
+created rather than failing the note. This is a deterministic stand-in for AI matching, which is
+left for later (#29).
+
 ### `create_note`
 
 Creates a plain text note, with no audio, storage, or AI involved. Input is `content`

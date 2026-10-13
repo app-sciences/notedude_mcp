@@ -137,7 +137,12 @@ export class FakeNoteRepository implements NoteRepository {
     if (this.failError) throw this.failError;
   }
 
+  listCalls = 0;
+  listError?: Error;
+
   async listNotes(): Promise<NoteRecord[]> {
+    this.listCalls += 1;
+    if (this.listError) throw this.listError;
     return this.notes.map((note) => ({ ...note }));
   }
 }
