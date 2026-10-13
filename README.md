@@ -17,6 +17,11 @@ Firestore. Anything else, including a missing document, is the free plan, whose 
 the transcript from the phone's on-device model in `transcript`. Set it with the Admin SDK or
 the console (NoteDude's security rules do not let clients write that document).
 
+**Spoken tags.** End a voice note with "pound pound" and some words, for example "call Sam
+about the contract, pound pound tasks today", and the words become the note's tag: an existing
+tag with the same words is reused, otherwise a new `#word1-word2` tag is created. See "Spoken
+tags" in the spec.
+
 The durable behavior and data contract is in
 [`docs/specs/001-notedude-mcp-service.md`](docs/specs/001-notedude-mcp-service.md).
 

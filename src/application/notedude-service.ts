@@ -9,6 +9,11 @@ import {
   type NoteRecord,
   type NoteView,
 } from "../domain/note.js";
+import {
+  resolveSpokenTag,
+  splitSpokenTag,
+  tagUsage,
+} from "../domain/spoken-tag.js";
 import type {
   AiProcessor,
   AudioNoteFailureStage,
@@ -144,12 +149,20 @@ export class NoteDudeService {
       ...(input.filename === undefined ? {} : { filename: input.filename }),
     });
     const tags = normalizeTags(input.tags);
+    // What the note says and how it is tagged, once a spoken "pound pound <tag>" is applied.
+    let body = text;
+    let finalTags = tags;
     if (text === "") {
       await this.#requirePaidPlan();
-    } else if (buildNoteContent(text, tags).length > MAX_NOTE_CONTENT_LENGTH) {
-      throw new NoteInputError(
-        `A note may contain at most ${MAX_NOTE_CONTENT_LENGTH} characters, including tags.`,
-      );
+    } else {
+      const spoken = await this.#applySpokenTag(text, tags);
+      body = spoken.body;
+      finalTags = normalizeTags(spoken.tags);
+      if (buildNoteContent(body, finalTags).length > MAX_NOTE_CONTENT_LENGTH) {
+        throw new NoteInputError(
+          `A note may contain at most ${MAX_NOTE_CONTENT_LENGTH} characters, including tags.`,
+        );
+      }
     }
     await this.#audioNoteGate();
     const noteId = await this.#repository.allocateId();
@@ -201,14 +214,22 @@ export class NoteDudeService {
         throw new AudioNoteProcessingError(noteId, "transcription");
       }
 
-      try {
-        generatedSummary = nonEmptyDerivedText(
-          await this.#ai.summarize(transcript),
-          "summary",
-        );
-      } catch {
-        await this.#recordFailure(noteId, source, tags, "summarization");
-        throw new AudioNoteProcessingError(noteId, "summarization");
+      // A spoken tag is removed before summarizing, so it cannot be dropped or mangled.
+      const spoken = await this.#applySpokenTag(transcript, tags);
+      body = spoken.body;
+      finalTags = normalizeTags(spoken.tags);
+      if (body.trim() === "") {
+        generatedSummary = "";
+      } else {
+        try {
+          generatedSummary = nonEmptyDerivedText(
+            await this.#ai.summarize(body),
+            "summary",
+          );
+        } catch {
+          await this.#recordFailure(noteId, source, tags, "summarization");
+          throw new AudioNoteProcessingError(noteId, "summarization");
+        }
       }
       models = {
         transcription: this.#ai.transcriptionModel,
@@ -220,9 +241,9 @@ export class NoteDudeService {
       await this.#repository.completeAudioNote({
         noteId,
         source,
-        tags,
+        tags: finalTags,
         transcript,
-        summary: generatedSummary ?? transcript,
+        summary: generatedSummary ?? body,
         models,
         completedAt: this.#now(),
       });
@@ -236,8 +257,8 @@ export class NoteDudeService {
       status: "ready",
       sourceUri: source.uri,
       transcript,
-      summary: generatedSummary,
-      tags,
+      summary: generatedSummary === "" ? null : generatedSummary,
+      tags: finalTags,
     };
   }
 
@@ -245,10 +266,13 @@ export class NoteDudeService {
     text: string,
     tags: string[] | undefined,
   ): Promise<CreatedAudioNote> {
-    const created = await this.createNote({
-      content: text,
-      ...(tags === undefined ? {} : { tags }),
-    });
+    const spoken = await this.#applySpokenTag(text, tags ?? []);
+    // If only the tag was spoken, the note is just that tag.
+    const created = await this.createNote(
+      spoken.body === ""
+        ? { content: spoken.tags.join(" ") }
+        : { content: spoken.body, tags: spoken.tags },
+    );
     return {
       noteId: created.id,
       status: "ready",
@@ -257,6 +281,27 @@ export class NoteDudeService {
       summary: null,
       tags: created.tags,
     };
+  }
+
+  /**
+   * A trailing "pound pound <words>" becomes a tag: an existing one whose words match, else a
+   * new `#word1-word2`. The user's notes are read only when the marker is present, and if
+   * that read fails a new tag is created rather than losing the note.
+   */
+  async #applySpokenTag(
+    text: string,
+    tags: readonly string[],
+  ): Promise<{ body: string; tags: string[] }> {
+    const phrase = splitSpokenTag(text);
+    if (phrase === null) return { body: text, tags: [...tags] };
+    const notes = await this.#repository
+      .listNotes()
+      .catch((): NoteRecord[] => []);
+    const { tag } = resolveSpokenTag(
+      phrase.words,
+      tagUsage(notes.map((note) => note.content)),
+    );
+    return { body: phrase.body, tags: [...tags, tag] };
   }
 
   /** Fails closed: an unreadable plan is treated as the free plan. */
