@@ -54,3 +54,10 @@ one-way hashes.
 
 To protect against abuse and cost, each account is limited to 600 requests per hour and 30 audio
 notes per day (with a service-wide daily cap as well), and audio files are limited to 20 MiB.
+
+## Attached files
+
+`attach_file` stores each file in Cloud Storage under `users/<your uid>/attachments/<id>` and
+writes a reference to it into one of your notes. The file is not sent to any other service.
+Files you remove from a note are deleted after 30 days; until then they can be restored by
+putting the reference back. Deleting your audio data does not remove attachments.

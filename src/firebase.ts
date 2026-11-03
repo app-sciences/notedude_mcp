@@ -5,11 +5,16 @@ import { getFirestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import * as logger from "firebase-functions/logger";
 import { onRequest } from "firebase-functions/v2/https";
+import { onSchedule } from "firebase-functions/v2/scheduler";
 import { defineSecret, defineString } from "firebase-functions/params";
 import OpenAI from "openai";
 
 import { FirebaseIdentityVerifier } from "./adapters/firebase-identity.js";
-import { FirebaseAudioSourceStore } from "./adapters/firebase-storage.js";
+import {
+  FirebaseAttachmentStore,
+  FirebaseAudioSourceStore,
+  listFlaggedAttachments,
+} from "./adapters/firebase-storage.js";
 import { FirestoreAccountDataStore } from "./adapters/firestore-account-data.js";
 import { FirestoreEntitlementReader } from "./adapters/firestore-entitlements.js";
 import { FirestoreNoteRepository } from "./adapters/firestore.js";
@@ -17,6 +22,7 @@ import { FirestoreOAuthStore } from "./adapters/firestore-oauth-store.js";
 import { FirestoreRateLimitStore } from "./adapters/firestore-rate-limit-store.js";
 import { OpenAiProcessor } from "./adapters/openai.js";
 import { createApp } from "./app.js";
+import { sweepAttachments } from "./application/attachment-sweep.js";
 import { AccountDataService } from "./application/account-data-service.js";
 import { NoteDudeService } from "./application/notedude-service.js";
 import { createNoteDudeMcpServer } from "./mcp/server.js";
@@ -79,6 +85,7 @@ function buildApp(): Express {
     summaryModel: summaryModel.value(),
   });
   const storage = new FirebaseAudioSourceStore(bucket);
+  const attachments = new FirebaseAttachmentStore(bucket);
 
   return createApp({
     oauth,
@@ -90,6 +97,7 @@ function buildApp(): Express {
           userId: uid,
           repository: new FirestoreNoteRepository(firestore, uid),
           storage,
+          attachments,
           ai,
           entitlements: new FirestoreEntitlementReader(firestore),
           audioNoteGate: createAudioNoteGate(limiter, uid, {
@@ -128,5 +136,32 @@ export const notedudeMcp = onRequest(
   (request, response) => {
     cachedApp ??= buildApp();
     cachedApp(request, response);
+  },
+);
+
+/**
+ * Deletes attachment files whose reference left the user's notes more than 30 days ago —
+ * the promise the web app makes when it says "deleted in 30 days". See the sweep for why it
+ * re-reads the notes before deleting anything.
+ */
+export const sweepRemovedAttachments = onSchedule(
+  { schedule: "every day 04:00", timeZone: "Etc/UTC", timeoutSeconds: 540 },
+  async () => {
+    const firebase = getApps()[0] ?? initializeApp();
+    const firestore = getFirestore(firebase);
+    const bucket = getStorage(firebase).bucket();
+    const result = await sweepAttachments(
+      {
+        listFlagged: () => listFlaggedAttachments(bucket),
+        noteContents: async (userId) => {
+          const notes = await firestore
+            .collection(`users/${userId}/notes`)
+            .get();
+          return notes.docs.map((note) => String(note.data().content ?? ""));
+        },
+      },
+      Date.now(),
+    );
+    logger.info("attachment sweep finished", result);
   },
 );

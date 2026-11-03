@@ -7,6 +7,7 @@ import {
 } from "firebase-admin/firestore";
 
 import type {
+  AppendResult,
   CompleteAudioNote,
   CreateProcessingAudioNote,
   CreateTextNote,
@@ -62,6 +63,30 @@ export class FirestoreNoteRepository implements NoteRepository {
       updatedAt: FieldValue.serverTimestamp(),
     });
     await batch.commit();
+  }
+
+  async appendToNote(input: {
+    noteId: string;
+    text: string;
+    maxLength: number;
+  }): Promise<AppendResult> {
+    const reference = this.#notes().doc(input.noteId);
+    return this.firestore.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(reference);
+      if (!snapshot.exists) return "not-found";
+      const current =
+        typeof snapshot.data()?.content === "string"
+          ? (snapshot.data()?.content as string)
+          : "";
+      const separator = current === "" || current.endsWith("\n") ? "" : "\n";
+      const content = `${current}${separator}${input.text}`;
+      if (content.length > input.maxLength) return "too-long";
+      transaction.update(reference, {
+        content,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      return "appended";
+    });
   }
 
   async createProcessingAudioNote(

@@ -53,12 +53,13 @@ describe("NoteDude MCP server", () => {
     return { client, repository, entitlements };
   }
 
-  it("advertises exactly the five specified tools", async () => {
+  it("advertises exactly the six specified tools", async () => {
     const { client } = await connect();
 
     const result = await client.listTools();
 
     expect(result.tools.map(({ name }) => name).sort()).toEqual([
+      "attach_file",
       "create_audio_note",
       "create_note",
       "list_notes",
