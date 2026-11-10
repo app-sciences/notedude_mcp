@@ -35,46 +35,62 @@ export class AudioInputError extends Error {
   }
 }
 
-function decodeCanonicalBase64(value: string, maxBytes: number): Buffer {
+/** Wording for the errors, so the audio and file tools each name their own parameter. */
+export interface Base64Labels {
+  /** Sentence subject, e.g. "Audio" or "File". */
+  subject: string;
+  /** The tool parameter carrying the data, e.g. "audio_base64". */
+  parameter: string;
+  error?: new (message: string) => Error;
+}
+
+const AUDIO_LABELS: Base64Labels = {
+  subject: "Audio",
+  parameter: "audio_base64",
+};
+
+export function decodeCanonicalBase64(
+  value: string,
+  maxBytes: number,
+  labels: Base64Labels = AUDIO_LABELS,
+): Buffer {
+  const Fail = labels.error ?? AudioInputError;
+  const { subject, parameter } = labels;
   if (value.length === 0) {
-    throw new AudioInputError("Audio must not be empty.");
+    throw new Fail(`${subject} must not be empty.`);
   }
   if (
     value.trim() !== value ||
     !/^[A-Za-z0-9+/]*={0,2}$/.test(value) ||
     value.length % 4 === 1
   ) {
-    throw new AudioInputError(
-      "audio_base64 must be valid base64 without whitespace.",
-    );
+    throw new Fail(`${parameter} must be valid base64 without whitespace.`);
   }
 
   const firstPadding = value.indexOf("=");
   if (firstPadding >= 0 && value.length % 4 !== 0) {
-    throw new AudioInputError("audio_base64 has invalid padding.");
+    throw new Fail(`${parameter} has invalid padding.`);
   }
 
   const paddingLength = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
   const estimatedBytes = Math.floor((value.length * 3) / 4) - paddingLength;
   if (estimatedBytes > maxBytes) {
-    throw new AudioInputError(`Audio must be at most ${maxBytes} bytes.`);
+    throw new Fail(`${subject} must be at most ${maxBytes} bytes.`);
   }
 
   const bytes = Buffer.from(value, "base64");
   const canonicalInput = value.replace(/=+$/, "");
   const canonicalDecoded = bytes.toString("base64").replace(/=+$/, "");
   if (canonicalInput !== canonicalDecoded) {
-    throw new AudioInputError(
-      "audio_base64 must use canonical base64 encoding.",
-    );
+    throw new Fail(`${parameter} must use canonical base64 encoding.`);
   }
   if (bytes.byteLength === 0) {
-    throw new AudioInputError("Audio must not be empty.");
+    throw new Fail(`${subject} must not be empty.`);
   }
   return bytes;
 }
 
-function sanitizeFilename(
+export function sanitizeFilename(
   filename: string | undefined,
   extension: string,
 ): string {

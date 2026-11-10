@@ -20,6 +20,29 @@ export interface AudioSourceStore {
   }): Promise<StoredAudioSource>;
 }
 
+export interface StoredAttachment {
+  id: string;
+  uri: string;
+  path: string;
+  mimeType: string;
+  filename: string;
+  byteLength: number;
+  sha256: string;
+}
+
+/** Files attached to notes, stored where the web app reads them: `users/{uid}/attachments/{id}`. */
+export interface AttachmentStore {
+  save(input: {
+    userId: string;
+    id: string;
+    bytes: Buffer;
+    mimeType: string;
+    filename: string;
+  }): Promise<StoredAttachment>;
+}
+
+export type AppendResult = "appended" | "not-found" | "too-long";
+
 export interface AiProcessor {
   readonly transcriptionModel: string;
   readonly summaryModel: string;
@@ -83,4 +106,13 @@ export interface NoteRepository {
   completeAudioNote(input: CompleteAudioNote): Promise<void>;
   failAudioNote(input: FailAudioNote): Promise<void>;
   listNotes(): Promise<NoteRecord[]>;
+  /**
+   * Appends `text` on a new line at the end of an existing note, atomically, so a concurrent
+   * edit is never overwritten. Never creates a note, and never exceeds `maxLength`.
+   */
+  appendToNote(input: {
+    noteId: string;
+    text: string;
+    maxLength: number;
+  }): Promise<AppendResult>;
 }

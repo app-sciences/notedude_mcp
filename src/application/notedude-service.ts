@@ -1,5 +1,10 @@
 import { decodeAudioInput, normalizeTags } from "../domain/audio-input.js";
 import {
+  attachmentReference,
+  decodeFileInput,
+  newAttachmentId,
+} from "../domain/file-input.js";
+import {
   buildNoteContent,
   extractTags,
   hasExactTag,
@@ -16,6 +21,7 @@ import {
 } from "../domain/spoken-tag.js";
 import type {
   AiProcessor,
+  AttachmentStore,
   AudioNoteFailureStage,
   AudioSourceStore,
   EntitlementReader,
@@ -60,6 +66,24 @@ export interface ListNotesByTagInput extends ListNotesInput {
   tag: string;
 }
 
+export interface AttachFileInput {
+  /** An existing note to append to; omitted, a new note is created. */
+  noteId?: string;
+  fileBase64: string;
+  mimeType?: string;
+  filename?: string;
+}
+
+export interface AttachedFile {
+  noteId: string;
+  attachmentId: string;
+  /** The Markdown now in the note. */
+  reference: string;
+  mimeType: string;
+  filename: string;
+  byteLength: number;
+}
+
 export class AudioNoteProcessingError extends Error {
   constructor(
     readonly noteId: string,
@@ -71,10 +95,10 @@ export class AudioNoteProcessingError extends Error {
 }
 
 export class PlanRequiredError extends Error {
-  constructor() {
-    super(
-      "Transcribing audio on the server is part of the paid plan. Transcribe on the device and send the text in transcript, optionally together with the audio.",
-    );
+  constructor(
+    message = "Transcribing audio on the server is part of the paid plan. Transcribe on the device and send the text in transcript, optionally together with the audio.",
+  ) {
+    super(message);
     this.name = "PlanRequiredError";
   }
 }
@@ -83,6 +107,8 @@ export interface NoteDudeServiceDependencies {
   userId: string;
   repository: NoteRepository;
   storage: AudioSourceStore;
+  /** Where attached files go. Without it, attach_file reports that it is unavailable. */
+  attachments?: AttachmentStore;
   ai: AiProcessor;
   entitlements: EntitlementReader;
   now?: () => number;
@@ -113,6 +139,7 @@ export class NoteDudeService {
   readonly #userId: string;
   readonly #repository: NoteRepository;
   readonly #storage: AudioSourceStore;
+  readonly #attachments: AttachmentStore | undefined;
   readonly #ai: AiProcessor;
   readonly #entitlements: EntitlementReader;
   readonly #now: () => number;
@@ -124,6 +151,7 @@ export class NoteDudeService {
     this.#userId = dependencies.userId;
     this.#repository = dependencies.repository;
     this.#storage = dependencies.storage;
+    this.#attachments = dependencies.attachments;
     this.#ai = dependencies.ai;
     this.#entitlements = dependencies.entitlements;
     this.#now = dependencies.now ?? Date.now;
@@ -305,11 +333,70 @@ export class NoteDudeService {
   }
 
   /** Fails closed: an unreadable plan is treated as the free plan. */
-  async #requirePaidPlan(): Promise<void> {
+  async #requirePaidPlan(message?: string): Promise<void> {
     const paid = await this.#entitlements
       .isPaid(this.#userId)
       .catch(() => false);
-    if (!paid) throw new PlanRequiredError();
+    if (!paid) throw new PlanRequiredError(message);
+  }
+
+  /**
+   * Stores a file where the web app reads attachments and writes the reference into a note:
+   * appended to `noteId` when given, else a new note that holds just the reference. Attaching
+   * is part of the paid plan, as it is in the app.
+   */
+  async attachFile(input: AttachFileInput): Promise<AttachedFile> {
+    if (!this.#attachments) {
+      throw new NoteInputError("Attaching files is not available.");
+    }
+    await this.#requirePaidPlan("Attaching files is part of the paid plan.");
+    const file = decodeFileInput({
+      fileBase64: input.fileBase64,
+      ...(input.mimeType === undefined ? {} : { mimeType: input.mimeType }),
+      ...(input.filename === undefined ? {} : { filename: input.filename }),
+    });
+
+    const id = newAttachmentId();
+    const stored = await this.#attachments.save({
+      userId: this.#userId,
+      id,
+      bytes: file.bytes,
+      mimeType: file.mimeType,
+      filename: file.filename,
+    });
+    const reference = attachmentReference({
+      id,
+      filename: file.filename,
+      mimeType: file.mimeType,
+    });
+
+    let noteId: string;
+    if (input.noteId === undefined) {
+      noteId = (await this.createNote({ content: reference })).id;
+    } else {
+      const result = await this.#repository.appendToNote({
+        noteId: input.noteId,
+        text: reference,
+        maxLength: MAX_NOTE_CONTENT_LENGTH,
+      });
+      if (result === "not-found") {
+        throw new NoteInputError(`Note ${input.noteId} was not found.`);
+      }
+      if (result === "too-long") {
+        throw new NoteInputError(
+          `A note may contain at most ${MAX_NOTE_CONTENT_LENGTH} characters, including tags.`,
+        );
+      }
+      noteId = input.noteId;
+    }
+    return {
+      noteId,
+      attachmentId: id,
+      reference,
+      mimeType: stored.mimeType,
+      filename: stored.filename,
+      byteLength: stored.byteLength,
+    };
   }
 
   async createNote(input: CreateNoteInput): Promise<NoteView> {

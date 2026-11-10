@@ -7,6 +7,7 @@ import {
   type NoteDudeService,
 } from "../application/notedude-service.js";
 import { AudioInputError } from "../domain/audio-input.js";
+import { FileInputError } from "../domain/file-input.js";
 import { NoteInputError, type NoteView } from "../domain/note.js";
 import { RateLimitError } from "../rate-limit.js";
 
@@ -73,6 +74,7 @@ function errorResult(error: unknown) {
   }
   const text =
     error instanceof AudioInputError ||
+    error instanceof FileInputError ||
     error instanceof NoteInputError ||
     error instanceof PlanRequiredError ||
     error instanceof AudioNoteProcessingError
@@ -146,6 +148,57 @@ export function createNoteDudeMcpServer(service: NoteDudeService): McpServer {
           transcript: created.transcript,
           summary: created.summary,
           tags: created.tags,
+        });
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "attach_file",
+    {
+      title: "Attach file",
+      description:
+        "Attach a file, such as an image or PDF, to a NoteDude note (paid plan). Sends the file as base64. With note_id the file is appended to that note; without it a new note holding just the file is created. Any file type up to 20 MB.",
+      inputSchema: {
+        file_base64: z.string().describe("The file encoded as base64"),
+        mime_type: z
+          .string()
+          .optional()
+          .describe("File MIME type, for example image/png"),
+        filename: z.string().optional().describe("Display filename"),
+        note_id: z
+          .string()
+          .optional()
+          .describe("Existing note to attach to; omitted, a new note is made"),
+      },
+      outputSchema: {
+        note_id: z.string(),
+        attachment_id: z.string(),
+        reference: z
+          .string()
+          .describe("The Markdown now in the note that shows the attachment"),
+        mime_type: z.string(),
+        filename: z.string(),
+        byte_length: z.number(),
+      },
+    },
+    async ({ file_base64, mime_type, filename, note_id }) => {
+      try {
+        const attached = await service.attachFile({
+          fileBase64: file_base64,
+          ...(mime_type === undefined ? {} : { mimeType: mime_type }),
+          ...(filename === undefined ? {} : { filename }),
+          ...(note_id === undefined ? {} : { noteId: note_id }),
+        });
+        return successResult({
+          note_id: attached.noteId,
+          attachment_id: attached.attachmentId,
+          reference: attached.reference,
+          mime_type: attached.mimeType,
+          filename: attached.filename,
+          byte_length: attached.byteLength,
         });
       } catch (error) {
         return errorResult(error);

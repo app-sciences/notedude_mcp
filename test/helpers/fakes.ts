@@ -1,5 +1,8 @@
 import type {
   AiProcessor,
+  AppendResult,
+  AttachmentStore,
+  StoredAttachment,
   AudioSourceStore,
   CompleteAudioNote,
   CreateProcessingAudioNote,
@@ -52,6 +55,38 @@ export class FakeAudioSourceStore implements AudioSourceStore {
     return {
       uri: `gs://test-bucket/users/${input.userId}/audio-notes/${input.noteId}/source.mp3`,
       path: `users/${input.userId}/audio-notes/${input.noteId}/source.mp3`,
+      mimeType: input.mimeType,
+      filename: input.filename,
+      byteLength: input.bytes.byteLength,
+      sha256: "stored-sha256",
+    };
+  }
+}
+
+export class FakeAttachmentStore implements AttachmentStore {
+  readonly saved: Array<{
+    userId: string;
+    id: string;
+    bytes: Buffer;
+    mimeType: string;
+    filename: string;
+  }> = [];
+  failWith?: Error;
+
+  async save(input: {
+    userId: string;
+    id: string;
+    bytes: Buffer;
+    mimeType: string;
+    filename: string;
+  }): Promise<StoredAttachment> {
+    if (this.failWith) throw this.failWith;
+    this.saved.push({ ...input, bytes: Buffer.from(input.bytes) });
+    const path = `users/${input.userId}/attachments/${input.id}`;
+    return {
+      id: input.id,
+      uri: `gs://test-bucket/${path}`,
+      path,
       mimeType: input.mimeType,
       filename: input.filename,
       byteLength: input.bytes.byteLength,
@@ -139,6 +174,21 @@ export class FakeNoteRepository implements NoteRepository {
 
   listCalls = 0;
   listError?: Error;
+
+  async appendToNote(input: {
+    noteId: string;
+    text: string;
+    maxLength: number;
+  }): Promise<AppendResult> {
+    const note = this.notes.find((candidate) => candidate.id === input.noteId);
+    if (!note) return "not-found";
+    const separator =
+      note.content === "" || note.content.endsWith("\n") ? "" : "\n";
+    const content = `${note.content}${separator}${input.text}`;
+    if (content.length > input.maxLength) return "too-long";
+    note.content = content;
+    return "appended";
+  }
 
   async listNotes(): Promise<NoteRecord[]> {
     this.listCalls += 1;
