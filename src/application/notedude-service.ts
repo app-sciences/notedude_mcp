@@ -66,6 +66,28 @@ export interface ListNotesByTagInput extends ListNotesInput {
   tag: string;
 }
 
+export interface UpdateNoteInput {
+  noteId: string;
+  /** The note's full new text. Omitted, the text is left alone. */
+  content?: string;
+  pinned?: boolean;
+  /** `updatedAt` (ms) from when the note was read; the write is refused if it has moved on. */
+  expectedUpdatedAt?: number;
+}
+
+/** A Firestore document id: it must never be able to address anything but one note. */
+function assertNoteId(noteId: string): void {
+  if (
+    noteId === "" ||
+    noteId.length > 1500 ||
+    noteId.includes("/") ||
+    noteId === "." ||
+    noteId === ".."
+  ) {
+    throw new NoteInputError("note_id is not a valid note id.");
+  }
+}
+
 export interface AttachFileInput {
   /** An existing note to append to; omitted, a new note is created. */
   noteId?: string;
@@ -374,6 +396,7 @@ export class NoteDudeService {
     if (input.noteId === undefined) {
       noteId = (await this.createNote({ content: reference })).id;
     } else {
+      assertNoteId(input.noteId);
       const result = await this.#repository.appendToNote({
         noteId: input.noteId,
         text: reference,
@@ -397,6 +420,57 @@ export class NoteDudeService {
       filename: stored.filename,
       byteLength: stored.byteLength,
     };
+  }
+
+  async getNote(noteId: string): Promise<NoteView> {
+    assertNoteId(noteId);
+    const note = await this.#repository.getNote(noteId);
+    if (!note) throw new NoteInputError(`Note ${noteId} was not found.`);
+    return toNoteView(note);
+  }
+
+  /**
+   * Replaces a note's text and/or pin flag. The text is stored exactly as given — tags
+   * included, so the caller must keep any it wants to keep (read the note first). Pass
+   * `expectedUpdatedAt` from that read and an edit made in the app in between is reported as
+   * a conflict instead of being overwritten.
+   */
+  async updateNote(input: UpdateNoteInput): Promise<NoteView> {
+    assertNoteId(input.noteId);
+    if (input.content === undefined && input.pinned === undefined) {
+      throw new NoteInputError("Send content, pinned, or both.");
+    }
+    if (input.content !== undefined) {
+      if (input.content.trim() === "") {
+        throw new NoteInputError(
+          "content must not be empty; a blank note is discarded by the app. Notes cannot be deleted here.",
+        );
+      }
+      if (input.content.length > MAX_NOTE_CONTENT_LENGTH) {
+        throw new NoteInputError(
+          `A note may contain at most ${MAX_NOTE_CONTENT_LENGTH} characters, including tags.`,
+        );
+      }
+    }
+
+    const result = await this.#repository.updateNote({
+      noteId: input.noteId,
+      ...(input.content === undefined ? {} : { content: input.content }),
+      ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
+      ...(input.expectedUpdatedAt === undefined
+        ? {}
+        : { expectedUpdatedAt: input.expectedUpdatedAt }),
+      updatedAt: this.#now(),
+    });
+    if (result.status === "not-found") {
+      throw new NoteInputError(`Note ${input.noteId} was not found.`);
+    }
+    if (result.status === "conflict") {
+      throw new NoteInputError(
+        `Note ${input.noteId} changed since you read it (updated_at is now ${new Date(result.updatedAt).toISOString()}). Read it again with get_note and re-apply your change.`,
+      );
+    }
+    return toNoteView(result.note);
   }
 
   async createNote(input: CreateNoteInput): Promise<NoteView> {
