@@ -1,5 +1,5 @@
 import type { Express } from "express";
-import { getApps, initializeApp } from "firebase-admin/app";
+import { getApps, initializeApp, type App } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
@@ -22,6 +22,10 @@ import { FirestoreOAuthStore } from "./adapters/firestore-oauth-store.js";
 import { FirestoreRateLimitStore } from "./adapters/firestore-rate-limit-store.js";
 import { OpenAiProcessor } from "./adapters/openai.js";
 import { createApp } from "./app.js";
+import {
+  resolveFirebaseTarget,
+  type FirebaseTarget,
+} from "./firebase-target.js";
 import { sweepAttachments } from "./application/attachment-sweep.js";
 import { AccountDataService } from "./application/account-data-service.js";
 import { NoteDudeService } from "./application/notedude-service.js";
@@ -61,11 +65,38 @@ const transcriptionModel = defineString("OPENAI_TRANSCRIPTION_MODEL", {
 const summaryModel = defineString("OPENAI_SUMMARY_MODEL", {
   description: "OpenAI text model used to summarize audio transcripts",
 });
+// Optional: serve the users, notes and attachments of another Firebase project (#6).
+const dataProjectId = defineString("NOTEDUDE_DATA_PROJECT_ID", {
+  default: "",
+  description:
+    "Firebase project whose Auth, Firestore and Storage are served; empty means this project",
+});
+const dataStorageBucket = defineString("NOTEDUDE_STORAGE_BUCKET", {
+  default: "",
+  description:
+    "Storage bucket of NOTEDUDE_DATA_PROJECT_ID, required when it is set; empty otherwise",
+});
+
+function firebaseTarget(): FirebaseTarget {
+  return resolveFirebaseTarget({
+    dataProjectId: dataProjectId.value(),
+    storageBucket: dataStorageBucket.value(),
+    hostProjectId: process.env.GCLOUD_PROJECT,
+  });
+}
+
+function firebaseApp(target: FirebaseTarget): App {
+  const existing = getApps()[0];
+  if (existing) return existing;
+  // Without a credential option the Admin SDK uses the function's runtime service account.
+  return target.appOptions ? initializeApp(target.appOptions) : initializeApp();
+}
 
 let cachedApp: Express | undefined;
 
 function buildApp(): Express {
-  const firebase = getApps()[0] ?? initializeApp();
+  const target = firebaseTarget();
+  const firebase = firebaseApp(target);
   const firestore = getFirestore(firebase);
   const bucket = getStorage(firebase).bucket();
   const limiter = new RateLimiter(new FirestoreRateLimitStore(firestore));
@@ -113,7 +144,7 @@ function buildApp(): Express {
     firebaseWebConfig: {
       apiKey: authWebApiKey.value(),
       authDomain: authDomain.value(),
-      projectId: process.env.GCLOUD_PROJECT ?? "",
+      projectId: target.projectId,
     },
     limits: {
       mcpPerHour: MCP_REQUESTS_PER_HOUR,
@@ -147,7 +178,7 @@ export const notedudeMcp = onRequest(
 export const sweepRemovedAttachments = onSchedule(
   { schedule: "every day 04:00", timeZone: "Etc/UTC", timeoutSeconds: 540 },
   async () => {
-    const firebase = getApps()[0] ?? initializeApp();
+    const firebase = firebaseApp(firebaseTarget());
     const firestore = getFirestore(firebase);
     const bucket = getStorage(firebase).bucket();
     const result = await sweepAttachments(
