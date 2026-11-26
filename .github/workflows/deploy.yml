@@ -48,6 +48,8 @@ jobs:
           AUTH_DOMAIN: ${{ vars.AUTH_DOMAIN }}
           OPENAI_TRANSCRIPTION_MODEL: ${{ vars.OPENAI_TRANSCRIPTION_MODEL }}
           OPENAI_SUMMARY_MODEL: ${{ vars.OPENAI_SUMMARY_MODEL }}
+          NOTEDUDE_DATA_PROJECT_ID: ${{ vars.NOTEDUDE_DATA_PROJECT_ID }}
+          NOTEDUDE_STORAGE_BUCKET: ${{ vars.NOTEDUDE_STORAGE_BUCKET }}
         run: |
           {
             echo "PUBLIC_BASE_URL=$PUBLIC_BASE_URL"
@@ -55,6 +57,8 @@ jobs:
             echo "AUTH_DOMAIN=$AUTH_DOMAIN"
             echo "OPENAI_TRANSCRIPTION_MODEL=${OPENAI_TRANSCRIPTION_MODEL:-gpt-transcribe}"
             echo "OPENAI_SUMMARY_MODEL=$OPENAI_SUMMARY_MODEL"
+            echo "NOTEDUDE_DATA_PROJECT_ID=$NOTEDUDE_DATA_PROJECT_ID"
+            echo "NOTEDUDE_STORAGE_BUCKET=$NOTEDUDE_STORAGE_BUCKET"
           } > ".env.$FIREBASE_PROJECT_ID"
       - name: Deploy functions and hosting
         if: steps.config.outputs.configured == 'true'

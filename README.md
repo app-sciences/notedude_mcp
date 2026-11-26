@@ -179,6 +179,8 @@ For local emulation copy `.env.example` to `.env.local` and `.secret.local.examp
 | Variable | `AUTH_WEB_API_KEY`         | The project's web API key                         |
 | Variable | `AUTH_DOMAIN`              | `<project-id>.firebaseapp.com`                    |
 | Variable | `OPENAI_SUMMARY_MODEL`     | Enabled OpenAI text model                         |
+| Variable | `NOTEDUDE_DATA_PROJECT_ID` | Optional: project whose data is served (below)    |
+| Variable | `NOTEDUDE_STORAGE_BUCKET`  | Optional: that project's Storage bucket           |
 
 The service account needs the roles Cloud Functions Admin, Firebase Hosting Admin, Service
 Account User, Artifact Registry Writer and Cloud Build Editor, and no more. Protect the
@@ -194,6 +196,21 @@ This repository intentionally does not provide a `.firebaserc`: the testing and 
 project aliases must be supplied by the deployment owner. Deploy the reviewed commit to the
 testing project, record the exact commit and evidence on the pull request using the QA
 template, and obtain separate QA and production approvals before release.
+
+### Serving data from another project
+
+The service can run in one Firebase project and serve the users, notes and attachments of
+another, for example running in `notedude-mcp` while serving `notedude2`. Set
+`NOTEDUDE_DATA_PROJECT_ID` and `NOTEDUDE_STORAGE_BUCKET` (both or neither); everything the
+service stores, including OAuth records and rate limits, then lives in that project. See
+[`docs/specs/003-cross-project-data.md`](docs/specs/003-cross-project-data.md). In the data
+project:
+
+- Grant the host project's function runtime service account Cloud Datastore User, Storage
+  Object Admin on the bucket, Firebase Authentication Viewer and Service Usage Consumer.
+- Add the host project's Hosting domain to Authentication's authorized domains.
+- Use the data project's web API key and auth domain for `AUTH_WEB_API_KEY` and `AUTH_DOMAIN`.
+- Create the `purgeAt` TTL policies (step 5 above) in the data project.
 
 ## AI API contract
 
