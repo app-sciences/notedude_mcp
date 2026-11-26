@@ -1,6 +1,5 @@
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { NextFunction, Request, Response } from "express";
 
 import type { OAuthService } from "../oauth/service.js";
@@ -77,8 +76,7 @@ export function createMcpHttpHandler(options: {
     });
 
     try {
-      // The SDK transport declarations do not use exact optional properties internally.
-      await server.connect(transport as Transport);
+      await server.connect(transport);
       await transport.handleRequest(request, response, request.body);
     } catch {
       if (!response.headersSent) {
