@@ -3,7 +3,7 @@
 A Firebase Functions-hosted Model Context Protocol service. Each caller signs in as their own
 NoteDude user through OAuth 2.1, and every request is served only from that user's data.
 It preserves original audio in Cloud Storage, derives a transcript and summary with OpenAI,
-and exposes six stateless Streamable HTTP tools:
+and exposes seven stateless Streamable HTTP tools:
 
 - `create_audio_note` (text transcribed on the device is accepted for free; audio sent alone
   is transcribed by the server, a paid-plan feature, see below)
@@ -12,6 +12,8 @@ and exposes six stateless Streamable HTTP tools:
   a note, or creates a note holding just the reference. See "Attachments" in the NoteDude web
   app's spec
 - `create_note`
+- `archive_note`: adds the `#archived` tag (or removes it with `archived: false`), which
+  hides the note from the list tools unless `include_archived` is set
 - `list_notes`
 - `list_notes_by_tag`
 - `list_tasks_due_today`

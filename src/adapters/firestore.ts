@@ -8,6 +8,7 @@ import {
 
 import type {
   AppendResult,
+  UpdateContentResult,
   CompleteAudioNote,
   CreateProcessingAudioNote,
   CreateTextNote,
@@ -87,6 +88,37 @@ export class FirestoreNoteRepository implements NoteRepository {
       });
       return "appended";
     });
+  }
+
+  async updateNoteContent(input: {
+    noteId: string;
+    update: (content: string) => string;
+    maxLength: number;
+  }): Promise<UpdateContentResult> {
+    const reference = this.#notes().doc(input.noteId);
+    return this.firestore.runTransaction(
+      async (transaction): Promise<UpdateContentResult> => {
+        const snapshot = await transaction.get(reference);
+        if (!snapshot.exists) return { status: "not-found" };
+        const record = noteFromSnapshot(
+          snapshot as QueryDocumentSnapshot<DocumentData>,
+          new Set(),
+        );
+        const content = input.update(record.content);
+        if (content.length > input.maxLength) return { status: "too-long" };
+        if (content === record.content) {
+          return { status: "updated", note: record };
+        }
+        transaction.update(reference, {
+          content,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        return {
+          status: "updated",
+          note: { ...record, content, updatedAt: Date.now() },
+        };
+      },
+    );
   }
 
   async createProcessingAudioNote(

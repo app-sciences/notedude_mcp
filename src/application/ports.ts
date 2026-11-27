@@ -41,6 +41,11 @@ export interface AttachmentStore {
   }): Promise<StoredAttachment>;
 }
 
+export type UpdateContentResult =
+  | { status: "updated"; note: NoteRecord }
+  | { status: "not-found" }
+  | { status: "too-long" };
+
 export type AppendResult = "appended" | "not-found" | "too-long";
 
 export interface AiProcessor {
@@ -82,7 +87,11 @@ export interface CompleteAudioNote {
 }
 
 export type AudioNoteFailureStage =
-  "storage" | "persistence" | "transcription" | "summarization" | "completion";
+  | "storage"
+  | "persistence"
+  | "transcription"
+  | "summarization"
+  | "completion";
 
 export interface FailAudioNote {
   noteId: string;
@@ -115,4 +124,14 @@ export interface NoteRepository {
     text: string;
     maxLength: number;
   }): Promise<AppendResult>;
+  /**
+   * Rewrites an existing note's content atomically: `update` receives the current content and
+   * returns the new one, and runs against the latest version so a concurrent edit is never
+   * overwritten. Writes nothing, and keeps `updatedAt`, when the content is unchanged.
+   */
+  updateNoteContent(input: {
+    noteId: string;
+    update: (content: string) => string;
+    maxLength: number;
+  }): Promise<UpdateContentResult>;
 }

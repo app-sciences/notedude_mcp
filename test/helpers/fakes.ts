@@ -1,6 +1,7 @@
 import type {
   AiProcessor,
   AppendResult,
+  UpdateContentResult,
   AttachmentStore,
   StoredAttachment,
   AudioSourceStore,
@@ -188,6 +189,22 @@ export class FakeNoteRepository implements NoteRepository {
     if (content.length > input.maxLength) return "too-long";
     note.content = content;
     return "appended";
+  }
+
+  async updateNoteContent(input: {
+    noteId: string;
+    update: (content: string) => string;
+    maxLength: number;
+  }): Promise<UpdateContentResult> {
+    const note = this.notes.find((candidate) => candidate.id === input.noteId);
+    if (!note) return { status: "not-found" };
+    const content = input.update(note.content);
+    if (content.length > input.maxLength) return { status: "too-long" };
+    if (content !== note.content) {
+      note.content = content;
+      note.updatedAt += 1;
+    }
+    return { status: "updated", note: { ...note } };
   }
 
   async listNotes(): Promise<NoteRecord[]> {
