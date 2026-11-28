@@ -4,6 +4,7 @@ import type {
   UpdateContentResult,
   AttachmentStore,
   StoredAttachment,
+  UpdateNoteResult,
   AudioSourceStore,
   CompleteAudioNote,
   CreateProcessingAudioNote,
@@ -204,6 +205,43 @@ export class FakeNoteRepository implements NoteRepository {
       note.content = content;
       note.updatedAt += 1;
     }
+    return { status: "updated", note: { ...note } };
+  }
+
+  async getNote(noteId: string): Promise<NoteRecord | null> {
+    const note = this.notes.find((candidate) => candidate.id === noteId);
+    return note ? { ...note } : null;
+  }
+
+  updates: Array<{
+    noteId: string;
+    content?: string;
+    pinned?: boolean;
+    expectedUpdatedAt?: number;
+    updatedAt: number;
+  }> = [];
+
+  async updateNote(input: {
+    noteId: string;
+    content?: string;
+    pinned?: boolean;
+    expectedUpdatedAt?: number;
+    updatedAt: number;
+  }): Promise<UpdateNoteResult> {
+    this.updates.push(input);
+    const note = this.notes.find((candidate) => candidate.id === input.noteId);
+    if (!note) return { status: "not-found" };
+    if (
+      input.expectedUpdatedAt !== undefined &&
+      input.expectedUpdatedAt !== note.updatedAt
+    ) {
+      return { status: "conflict", updatedAt: note.updatedAt };
+    }
+    if (input.content !== undefined) {
+      note.content = input.content;
+      note.updatedAt = input.updatedAt;
+    }
+    if (input.pinned !== undefined) note.pinned = input.pinned;
     return { status: "updated", note: { ...note } };
   }
 

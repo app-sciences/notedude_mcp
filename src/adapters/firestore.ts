@@ -14,6 +14,7 @@ import type {
   CreateTextNote,
   FailAudioNote,
   NoteRepository,
+  UpdateNoteResult,
 } from "../application/ports.js";
 import { buildNoteContent, type NoteRecord } from "../domain/note.js";
 
@@ -28,15 +29,26 @@ function noteFromSnapshot(
   snapshot: QueryDocumentSnapshot<DocumentData>,
   audioNoteIds: ReadonlySet<string>,
 ): NoteRecord {
-  const data = snapshot.data();
+  return noteFromData(
+    snapshot.id,
+    snapshot.data(),
+    audioNoteIds.has(snapshot.id),
+  );
+}
+
+function noteFromData(
+  id: string,
+  data: DocumentData,
+  hasAudio: boolean,
+): NoteRecord {
   return {
-    id: snapshot.id,
+    id,
     content: typeof data.content === "string" ? data.content : "",
     pinned: data.pinned === true,
     tagPinned: data.tagPinned === true,
     createdAt: asMilliseconds(data.createdAt),
     updatedAt: asMilliseconds(data.updatedAt),
-    hasAudio: audioNoteIds.has(snapshot.id),
+    hasAudio,
   };
 }
 
@@ -64,6 +76,52 @@ export class FirestoreNoteRepository implements NoteRepository {
       updatedAt: FieldValue.serverTimestamp(),
     });
     await batch.commit();
+  }
+
+  async getNote(noteId: string): Promise<NoteRecord | null> {
+    const [snapshot, audio] = await Promise.all([
+      this.#notes().doc(noteId).get(),
+      this.#audioNotes().doc(noteId).get(),
+    ]);
+    if (!snapshot.exists) return null;
+    return noteFromData(snapshot.id, snapshot.data() ?? {}, audio.exists);
+  }
+
+  async updateNote(input: {
+    noteId: string;
+    content?: string;
+    pinned?: boolean;
+    expectedUpdatedAt?: number;
+    updatedAt: number;
+  }): Promise<UpdateNoteResult> {
+    const reference = this.#notes().doc(input.noteId);
+    const audioReference = this.#audioNotes().doc(input.noteId);
+    return this.firestore.runTransaction(async (transaction) => {
+      const [snapshot, audio] = await Promise.all([
+        transaction.get(reference),
+        transaction.get(audioReference),
+      ]);
+      if (!snapshot.exists) return { status: "not-found" };
+      const data = snapshot.data() ?? {};
+      const current = asMilliseconds(data.updatedAt);
+      if (
+        input.expectedUpdatedAt !== undefined &&
+        input.expectedUpdatedAt !== current
+      ) {
+        return { status: "conflict", updatedAt: current };
+      }
+      const changes: Record<string, unknown> = {};
+      if (input.content !== undefined) {
+        changes.content = input.content;
+        changes.updatedAt = Timestamp.fromMillis(input.updatedAt);
+      }
+      if (input.pinned !== undefined) changes.pinned = input.pinned;
+      transaction.update(reference, changes);
+      return {
+        status: "updated",
+        note: noteFromData(snapshot.id, { ...data, ...changes }, audio.exists),
+      };
+    });
   }
 
   async appendToNote(input: {

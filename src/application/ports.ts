@@ -48,6 +48,12 @@ export type UpdateContentResult =
 
 export type AppendResult = "appended" | "not-found" | "too-long";
 
+export type UpdateNoteResult =
+  | { status: "updated"; note: NoteRecord }
+  | { status: "not-found" }
+  /** The note's `updatedAt` is not what the caller last read; nothing was written. */
+  | { status: "conflict"; updatedAt: number };
+
 export interface AiProcessor {
   readonly transcriptionModel: string;
   readonly summaryModel: string;
@@ -87,11 +93,7 @@ export interface CompleteAudioNote {
 }
 
 export type AudioNoteFailureStage =
-  | "storage"
-  | "persistence"
-  | "transcription"
-  | "summarization"
-  | "completion";
+  "storage" | "persistence" | "transcription" | "summarization" | "completion";
 
 export interface FailAudioNote {
   noteId: string;
@@ -115,6 +117,20 @@ export interface NoteRepository {
   completeAudioNote(input: CompleteAudioNote): Promise<void>;
   failAudioNote(input: FailAudioNote): Promise<void>;
   listNotes(): Promise<NoteRecord[]>;
+  getNote(noteId: string): Promise<NoteRecord | null>;
+  /**
+   * Replaces a note's content and/or pin flag in one transaction. With `expectedUpdatedAt`
+   * the write happens only if the note still carries that timestamp, so an edit made in the
+   * app since the caller read it is never overwritten. `updatedAt` is stored only when content
+   * changes: pinning is not an edit and must not reorder the list (#252 in the web app).
+   */
+  updateNote(input: {
+    noteId: string;
+    content?: string;
+    pinned?: boolean;
+    expectedUpdatedAt?: number;
+    updatedAt: number;
+  }): Promise<UpdateNoteResult>;
   /**
    * Appends `text` on a new line at the end of an existing note, atomically, so a concurrent
    * edit is never overwritten. Never creates a note, and never exceeds `maxLength`.

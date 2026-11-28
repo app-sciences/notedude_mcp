@@ -53,7 +53,7 @@ describe("NoteDude MCP server", () => {
     return { client, repository, entitlements };
   }
 
-  it("advertises exactly the seven specified tools", async () => {
+  it("advertises exactly the nine specified tools", async () => {
     const { client } = await connect();
 
     const result = await client.listTools();
@@ -63,10 +63,58 @@ describe("NoteDude MCP server", () => {
       "attach_file",
       "create_audio_note",
       "create_note",
+      "get_note",
       "list_notes",
       "list_notes_by_tag",
       "list_tasks_due_today",
+      "update_note",
     ]);
+  });
+
+  it("reads a note, edits it with the timestamp it read, and is refused when that is stale", async () => {
+    const { client } = await connect();
+
+    const read = await client.callTool({
+      name: "get_note",
+      arguments: { note_id: "today-note" },
+    });
+    const note = (read.structuredContent as { note: { updated_at: string } })
+      .note;
+
+    const edited = await client.callTool({
+      name: "update_note",
+      arguments: {
+        note_id: "today-note",
+        content: "Prepare demo #work #tasks-done",
+        expected_updated_at: note.updated_at,
+      },
+    });
+    expect(edited.isError).toBeFalsy();
+    expect(edited.structuredContent).toMatchObject({
+      note: { id: "today-note", tags: ["#work", "#tasks-done"] },
+    });
+
+    // The same stale timestamp again: the note has moved on.
+    const stale = await client.callTool({
+      name: "update_note",
+      arguments: {
+        note_id: "today-note",
+        content: "overwrite",
+        expected_updated_at: note.updated_at,
+      },
+    });
+    expect(stale.isError).toBe(true);
+    expect(JSON.stringify(stale.content)).toMatch(/changed since you read it/);
+
+    const bad = await client.callTool({
+      name: "update_note",
+      arguments: {
+        note_id: "today-note",
+        content: "x",
+        expected_updated_at: "yesterday",
+      },
+    });
+    expect(bad.isError).toBe(true);
   });
 
   it("calls every list tool with structured results", async () => {
