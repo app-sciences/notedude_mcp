@@ -255,8 +255,9 @@ An optional `first_name` personalizes the greeting. The response is `queued` or
 extension's delivery status to confirm SMTP delivery. This tool sends onboarding
 instructions and does not grant access to another user's notes.
 
-1. In the **data project** (currently `notedude2`), verify that Firestore rules
-   prohibit client reads and writes to `mcpInviteMail` and `mcpInvites`. Check
+1. Verify the data project for the deployment. The service uses
+   `NOTEDUDE_DATA_PROJECT_ID` when set and the host project otherwise. In that
+   project, verify that Firestore rules prohibit client reads and writes to `mcpInviteMail` and `mcpInvites`. Check
    for overlapping wildcard rules that grant access.
 2. Install the [Firebase Trigger Email extension](https://firebase.google.com/docs/extensions/official/firestore-send-email)
    in that project. Select its default Firestore database and set the email
