@@ -113,6 +113,16 @@ For local emulation copy `.env.example` to `.env.local` and `.secret.local.examp
 `.secret.local`, replace every placeholder, then run
 `npx firebase-tools emulators:start --only functions,firestore,storage,hosting`.
 
+## Current state of Firebase projects
+
+| Project                      | Role                                                                                                                                                                                  |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client-david-website-agent` | Host project: runs this service (Cloud Functions, Hosting, secrets, billing).                                                                                                         |
+| `notedude2`                  | Data project: the users, notes and attachments this service serves, and the production NoteDude web app. See [Serving data from another project](#serving-data-from-another-project). |
+
+Neither repository has a separate dev or staging Firebase project. Locally, use the emulators
+(see "Local validation").
+
 ## Firebase configuration and deployment
 
 1. Create a dedicated Hosting site and map the `mcp` target to it, so deploying never replaces
