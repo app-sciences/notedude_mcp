@@ -240,6 +240,77 @@ export function createNoteDudeMcpServer(service: NoteDudeService): McpServer {
   );
 
   server.registerTool(
+    "get_note",
+    {
+      title: "Get note",
+      description:
+        "Read one NoteDude note by id, with its full text and updated_at. Read a note before changing it with update_note.",
+      inputSchema: { note_id: z.string().describe("The note's id") },
+      outputSchema: { note: noteOutputSchema },
+    },
+    async ({ note_id }) => {
+      try {
+        return successResult({
+          note: serializeNote(await service.getNote(note_id)),
+        });
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "update_note",
+    {
+      title: "Update note",
+      description:
+        "Replace the text of an existing NoteDude note, and/or pin or unpin it. content is the note's complete new text, tags included (the first non-empty line is the title), so start from get_note and keep what should stay. Pass expected_updated_at from that read: if the note was edited since, nothing is written and you are told to read it again. A note cannot be emptied or deleted here.",
+      inputSchema: {
+        note_id: z.string().describe("The note's id"),
+        content: z
+          .string()
+          .optional()
+          .describe("The full new text; omit to leave the text alone"),
+        pinned: z
+          .boolean()
+          .optional()
+          .describe(
+            "Pin or unpin the note; pinning does not change updated_at",
+          ),
+        expected_updated_at: z
+          .string()
+          .optional()
+          .describe(
+            "updated_at from your last get_note, as returned (ISO 8601). Guards against overwriting a newer edit",
+          ),
+      },
+      outputSchema: { note: noteOutputSchema },
+    },
+    async ({ note_id, content, pinned, expected_updated_at }) => {
+      try {
+        let expectedUpdatedAt: number | undefined;
+        if (expected_updated_at !== undefined) {
+          expectedUpdatedAt = Date.parse(expected_updated_at);
+          if (Number.isNaN(expectedUpdatedAt)) {
+            throw new NoteInputError(
+              "expected_updated_at must be an ISO 8601 timestamp, as returned by get_note.",
+            );
+          }
+        }
+        const updated = await service.updateNote({
+          noteId: note_id,
+          ...(content === undefined ? {} : { content }),
+          ...(pinned === undefined ? {} : { pinned }),
+          ...(expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt }),
+        });
+        return successResult({ note: serializeNote(updated) });
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
     "list_notes",
     {
       title: "List notes",
