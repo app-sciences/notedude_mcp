@@ -109,10 +109,10 @@ For local emulation copy `.env.example` to `.env.local` and `.secret.local.examp
 
 ## Current state of Firebase projects
 
-| Project | Role |
-| ------- | ---- |
-| `client-david-website-agent` | Host project: runs this service (Cloud Functions, Hosting, secrets, billing). |
-| `notedude2` | Data project: the users, notes and attachments this service serves, and the production NoteDude web app. See [Serving data from another project](#serving-data-from-another-project). |
+| Project                      | Role                                                                                                                                                                                  |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client-david-website-agent` | Host project: runs this service (Cloud Functions, Hosting, secrets, billing).                                                                                                         |
+| `notedude2`                  | Data project: the users, notes and attachments this service serves, and the production NoteDude web app. See [Serving data from another project](#serving-data-from-another-project). |
 
 Neither repository has a separate dev or staging Firebase project. Locally, use the emulators
 (see "Local validation").
