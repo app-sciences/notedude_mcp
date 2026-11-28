@@ -42,6 +42,33 @@ export function hasExactTag(content: string, tag: string): boolean {
   return extractTags(content).includes(tag.toLowerCase());
 }
 
+export const ARCHIVED_TAG = "#archived";
+
+/** Adds `tag` unless the note already carries it, on the note's trailing tag line if it has one. */
+export function withTag(content: string, tag: string): string {
+  if (hasExactTag(content, tag)) return content;
+  const trimmed = content.trimEnd();
+  if (trimmed === "") return tag;
+  const lastLine = trimmed.split("\n").pop() ?? "";
+  const onlyTags =
+    lastLine.trim() !== "" && lastLine.replace(TAG_PATTERN, "$1").trim() === "";
+  return onlyTags ? `${trimmed} ${tag}` : `${trimmed}\n\n${tag}`;
+}
+
+/** Removes every occurrence of `tag`, tidying the whitespace it leaves behind. */
+export function withoutTag(content: string, tag: string): string {
+  if (!hasExactTag(content, tag)) return content;
+  const target = tag.toLowerCase();
+  return content
+    .replace(TAG_PATTERN, (match, before: string, found: string) =>
+      found.toLowerCase() === target ? before : match,
+    )
+    .replace(/(\S) {2,}(?=\S)/g, "$1 ")
+    .replace(/[ \t]+$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 export function titleFromContent(content: string): string {
   return (
     content

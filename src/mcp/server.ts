@@ -240,6 +240,34 @@ export function createNoteDudeMcpServer(service: NoteDudeService): McpServer {
   );
 
   server.registerTool(
+    "archive_note",
+    {
+      title: "Archive note",
+      description:
+        "Archive a NoteDude note by adding the #archived tag. Archived notes are hidden from the list tools unless include_archived is true. Set archived to false to restore a note.",
+      inputSchema: {
+        note_id: z.string().describe("Id of the note to archive"),
+        archived: z
+          .boolean()
+          .default(true)
+          .describe("true to archive (default), false to unarchive"),
+      },
+      outputSchema: { note: noteOutputSchema },
+    },
+    async ({ note_id, archived }) => {
+      try {
+        const note = await service.archiveNote({
+          noteId: note_id,
+          archived,
+        });
+        return successResult({ note: serializeNote(note) });
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
     "get_note",
     {
       title: "Get note",

@@ -5,12 +5,15 @@ import {
   newAttachmentId,
 } from "../domain/file-input.js";
 import {
+  ARCHIVED_TAG,
   buildNoteContent,
   extractTags,
   hasExactTag,
   MAX_NOTE_CONTENT_LENGTH,
   NoteInputError,
   toNoteView,
+  withoutTag,
+  withTag,
   type NoteRecord,
   type NoteView,
 } from "../domain/note.js";
@@ -64,6 +67,12 @@ export interface ListNotesInput {
 
 export interface ListNotesByTagInput extends ListNotesInput {
   tag: string;
+}
+
+export interface ArchiveNoteInput {
+  noteId: string;
+  /** Defaults to true; false restores a note that was archived. */
+  archived?: boolean;
 }
 
 export interface UpdateNoteInput {
@@ -497,6 +506,31 @@ export class NoteDudeService {
       updatedAt: createdAt,
       hasAudio: false,
     });
+  }
+
+  /**
+   * Archives a note the way the app does, with the `#archived` tag in its content, so the note
+   * leaves the default lists but is kept. Archiving twice is a no-op; `archived: false` restores.
+   */
+  async archiveNote(input: ArchiveNoteInput): Promise<NoteView> {
+    const archived = input.archived ?? true;
+    const result = await this.#repository.updateNoteContent({
+      noteId: input.noteId,
+      update: (content) =>
+        archived
+          ? withTag(content, ARCHIVED_TAG)
+          : withoutTag(content, ARCHIVED_TAG),
+      maxLength: MAX_NOTE_CONTENT_LENGTH,
+    });
+    if (result.status === "not-found") {
+      throw new NoteInputError(`Note ${input.noteId} was not found.`);
+    }
+    if (result.status === "too-long") {
+      throw new NoteInputError(
+        `A note may contain at most ${MAX_NOTE_CONTENT_LENGTH} characters, including tags.`,
+      );
+    }
+    return toNoteView(result.note);
   }
 
   async listNotes(input: ListNotesInput = {}): Promise<NoteView[]> {
