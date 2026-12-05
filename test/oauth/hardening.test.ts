@@ -12,14 +12,15 @@ function setup(onSecurityEvent = vi.fn()) {
   const store = new FakeOAuthStore();
   const identity = new FakeIdentityVerifier();
   identity.identities.set("t", { uid: "alice", authTime: 1_700_000_000 });
+  const clock = { now: 1_700_000_000_000 };
   const service = new OAuthService({
     baseUrl: BASE,
     store,
     identity,
-    now: () => 1_700_000_000_000,
+    now: () => clock.now,
     onSecurityEvent,
   });
-  return { service, store, onSecurityEvent };
+  return { service, store, onSecurityEvent, clock };
 }
 
 function params(clientId: string, redirectUri: string) {
@@ -164,7 +165,8 @@ describe("security events", () => {
   });
 
   it("reports a reused refresh token", async () => {
-    const { exchange, client, service, onSecurityEvent } = await connected();
+    const { exchange, client, service, onSecurityEvent, clock } =
+      await connected();
     const first = await exchange();
     const refresh = (token: string) =>
       service.exchangeToken({
@@ -173,10 +175,39 @@ describe("security events", () => {
         refresh_token: token,
       });
     await refresh(first.refresh_token);
+    clock.now += 61_000;
     await expect(refresh(first.refresh_token)).rejects.toBeDefined();
     expect(onSecurityEvent).toHaveBeenCalledWith(
       expect.objectContaining({ type: "refresh_token_reuse" }),
     );
+  });
+
+  it("does not raise a security event for a repeat within the grace window", async () => {
+    const { exchange, client, service, onSecurityEvent, clock } =
+      await connected();
+    const first = await exchange();
+    const refresh = (token: string) =>
+      service.exchangeToken({
+        grant_type: "refresh_token",
+        client_id: client.client_id,
+        refresh_token: token,
+      });
+    await refresh(first.refresh_token);
+    clock.now += 59_000;
+    await expect(refresh(first.refresh_token)).resolves.toBeDefined();
+    expect(onSecurityEvent).not.toHaveBeenCalled();
+  });
+
+  it("still revokes the grant on authorization code reuse", async () => {
+    const { exchange, service, onSecurityEvent } = await connected();
+    const first = await exchange();
+    await expect(exchange()).rejects.toBeDefined();
+    expect(onSecurityEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "authorization_code_reuse" }),
+    );
+    await expect(
+      service.verifyAccessToken(first.access_token),
+    ).resolves.toBeUndefined();
   });
 
   it("reports a bulk revocation for a user", async () => {

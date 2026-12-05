@@ -319,7 +319,7 @@ describe("token exchange", () => {
     const tokens = await exchange(h, clientId, code);
     expect(tokens).toMatchObject({
       token_type: "Bearer",
-      expires_in: 3600,
+      expires_in: 14_400,
       scope: "notes",
     });
     expect(h.store.tokens.has(tokens.access_token)).toBe(false);
@@ -328,7 +328,7 @@ describe("token exchange", () => {
       kind: "access",
       uid: "alice",
       clientId,
-      expiresAt: h.clock.now + 3_600_000,
+      expiresAt: h.clock.now + 14_400_000,
     });
     expect(h.store.tokens.get(hashToken(tokens.refresh_token))).toMatchObject({
       kind: "refresh",
@@ -460,9 +460,10 @@ describe("refresh tokens", () => {
     ).resolves.toEqual({ uid: "alice", clientId });
   });
 
-  it("revokes the whole grant when a rotated token is reused", async () => {
+  it("revokes the whole grant when a rotated token is reused after the grace window", async () => {
     const first = await exchange(h, clientId, await authorizeCode(h, clientId));
     const second = await refresh(first.refresh_token);
+    h.clock.now += 61_000;
     expect((await rejection(refresh(first.refresh_token))).code).toBe(
       "invalid_grant",
     );
@@ -470,6 +471,54 @@ describe("refresh tokens", () => {
       h.service.verifyAccessToken(second.access_token),
     ).resolves.toBeUndefined();
     expect((await rejection(refresh(second.refresh_token))).code).toBe(
+      "invalid_grant",
+    );
+  });
+
+  it("lets the previous refresh token be presented again within the grace window", async () => {
+    const first = await exchange(h, clientId, await authorizeCode(h, clientId));
+    const second = await refresh(first.refresh_token);
+    h.clock.now += 30_000;
+    const again = await refresh(first.refresh_token);
+    // The repeat gets a working pair, and nothing was revoked.
+    await expect(
+      h.service.verifyAccessToken(again.access_token),
+    ).resolves.toEqual({ uid: "alice", clientId });
+    await expect(
+      h.service.verifyAccessToken(second.access_token),
+    ).resolves.toEqual({ uid: "alice", clientId });
+    // Either branch of the fork keeps working.
+    await expect(refresh(again.refresh_token)).resolves.toBeDefined();
+    await expect(refresh(second.refresh_token)).resolves.toBeDefined();
+  });
+
+  it("does not extend the grace window when the previous token is repeated", async () => {
+    const first = await exchange(h, clientId, await authorizeCode(h, clientId));
+    await refresh(first.refresh_token);
+    h.clock.now += 50_000;
+    await refresh(first.refresh_token);
+    h.clock.now += 20_000; // 70s after the rotation, 20s after the repeat
+    expect((await rejection(refresh(first.refresh_token))).code).toBe(
+      "invalid_grant",
+    );
+  });
+
+  it("keeps working indefinitely when each refresh uses the newest token", async () => {
+    let tokens = await exchange(h, clientId, await authorizeCode(h, clientId));
+    for (let i = 0; i < 20; i++) {
+      h.clock.now += 3 * 86_400_000; // 3 days; the refresh token's own 30-day life renews each time
+      tokens = await refresh(tokens.refresh_token);
+    }
+    await expect(
+      h.service.verifyAccessToken(tokens.access_token),
+    ).resolves.toEqual({ uid: "alice", clientId });
+  });
+
+  it("rejects a repeat within the grace window once the grant is revoked", async () => {
+    const first = await exchange(h, clientId, await authorizeCode(h, clientId));
+    await refresh(first.refresh_token);
+    await h.service.revokeAllForUser("alice");
+    expect((await rejection(refresh(first.refresh_token))).code).toBe(
       "invalid_grant",
     );
   });
@@ -542,7 +591,7 @@ describe("access token verification and revocation", () => {
       clientId,
       await authorizeCode(h, clientId),
     );
-    h.clock.now += 3_600_001;
+    h.clock.now += 14_400_001;
     await expect(
       h.service.verifyAccessToken(tokens.access_token),
     ).resolves.toBeUndefined();

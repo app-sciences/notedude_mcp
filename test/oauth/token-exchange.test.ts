@@ -14,16 +14,18 @@ interface Harness {
   store: FakeOAuthStore;
   identity: FakeIdentityVerifier;
   clientId: string;
+  clock: { now: number };
 }
 
 async function harness(): Promise<Harness> {
   const store = new FakeOAuthStore();
   const identity = new FakeIdentityVerifier();
+  const clock = { now: NOW };
   const service = new OAuthService({
     baseUrl: BASE,
     store,
     identity,
-    now: () => NOW,
+    now: () => clock.now,
   });
   identity.identities.set("id-token-alice", {
     uid: "alice",
@@ -34,7 +36,7 @@ async function harness(): Promise<Harness> {
     client_name: "NoteDude Mobile",
     redirect_uris: ["http://127.0.0.1/notedude-mobile"],
   });
-  return { service, store, identity, clientId: client.client_id };
+  return { service, store, identity, clock, clientId: client.client_id };
 }
 
 function exchange(
@@ -61,7 +63,7 @@ describe("Firebase ID token exchange", () => {
 
     expect(tokens.token_type).toBe("Bearer");
     expect(tokens.scope).toBe("notes");
-    expect(tokens.expires_in).toBe(3600);
+    expect(tokens.expires_in).toBe(14_400);
     expect(tokens).toMatchObject({
       issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
     });
@@ -106,6 +108,7 @@ describe("Firebase ID token exchange", () => {
     await expect(
       h.service.verifyAccessToken(second.access_token),
     ).resolves.toMatchObject({ uid: "alice" });
+    h.clock.now += 61_000;
     await expect(
       h.service.exchangeToken({
         grant_type: "refresh_token",

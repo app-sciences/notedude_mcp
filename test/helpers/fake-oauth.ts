@@ -59,11 +59,15 @@ export class FakeOAuthStore implements OAuthStore {
   async rotateRefreshToken(
     hash: string,
     now: number,
+    graceMs: number,
   ): Promise<RotateRefreshResult> {
     const token = this.tokens.get(hash);
     if (token?.kind !== "refresh") return { status: "missing" };
-    if (token.rotatedAt !== undefined)
+    if (token.rotatedAt !== undefined) {
+      if (now - token.rotatedAt <= graceMs)
+        return { status: "ok", token, replayed: true };
       return { status: "reused", grantId: token.grantId };
+    }
     token.rotatedAt = now;
     return { status: "ok", token };
   }

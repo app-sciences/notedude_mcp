@@ -36,7 +36,11 @@ export type ConsumeCodeResult =
   | { status: "missing" };
 
 export type RotateRefreshResult =
-  | { status: "ok"; token: TokenRecord }
+  /**
+   * `replayed` is set when the token had already been rotated, but within the grace window, so
+   * this is a repeat of a recent refresh (a lost response, a parallel session) and not theft.
+   */
+  | { status: "ok"; token: TokenRecord; replayed?: true }
   | { status: "reused"; grantId: string }
   | { status: "missing" };
 
@@ -53,8 +57,16 @@ export interface OAuthStore {
   consumeCode(hash: string, now: number): Promise<ConsumeCodeResult>;
   saveToken(hash: string, token: TokenRecord): Promise<void>;
   getToken(hash: string): Promise<TokenRecord | undefined>;
-  /** Atomically marks a refresh token rotated. A second call reports `reused`. */
-  rotateRefreshToken(hash: string, now: number): Promise<RotateRefreshResult>;
+  /**
+   * Atomically marks a refresh token rotated. A repeat presentation within `graceMs` of the
+   * rotation reports `ok` with `replayed`, without moving the rotation time (so the window
+   * never extends). A repeat after that reports `reused`.
+   */
+  rotateRefreshToken(
+    hash: string,
+    now: number,
+    graceMs: number,
+  ): Promise<RotateRefreshResult>;
 }
 
 export interface VerifiedIdentity {

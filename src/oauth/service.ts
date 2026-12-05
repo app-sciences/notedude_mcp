@@ -9,8 +9,14 @@ import type {
 import { generateToken, hashToken } from "./tokens.js";
 
 const CODE_TTL_MS = 60_000;
-const ACCESS_TTL_MS = 3_600_000;
+const ACCESS_TTL_MS = 4 * 3_600_000;
 const REFRESH_TTL_MS = 30 * 86_400_000;
+/**
+ * A refresh token that was rotated this recently may be presented again and still succeeds. A
+ * client with parallel sessions, or one whose save of the new token lagged the rotation, repeats
+ * the previous token; treating that as theft locked real users out. Anything older is reuse.
+ */
+const REFRESH_GRACE_MS = 60_000;
 const MAX_AUTH_AGE_SECONDS = 300;
 const MAX_REDIRECT_URIS = 10;
 const MAX_CLIENT_NAME = 200;
@@ -457,6 +463,7 @@ export class OAuthService {
     const rotated = await this.#store.rotateRefreshToken(
       hashToken(refresh_token),
       this.#now(),
+      REFRESH_GRACE_MS,
     );
     if (rotated.status === "reused") {
       await this.#store.revokeGrant(rotated.grantId, this.#now());

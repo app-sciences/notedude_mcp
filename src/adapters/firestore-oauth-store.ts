@@ -150,12 +150,20 @@ export class FirestoreOAuthStore implements OAuthStore {
   async rotateRefreshToken(
     hash: string,
     now: number,
+    graceMs: number,
   ): Promise<RotateRefreshResult> {
     const reference = this.#tokens().doc(hash);
     return this.firestore.runTransaction(async (transaction) => {
       const data = (await transaction.get(reference)).data();
       if (data?.kind !== "refresh") return { status: "missing" } as const;
       if (data.rotatedAt !== undefined) {
+        if (now - millis(data.rotatedAt) <= graceMs) {
+          return {
+            status: "ok",
+            token: toToken(data),
+            replayed: true,
+          } as const;
+        }
         return { status: "reused", grantId: String(data.grantId) } as const;
       }
       transaction.update(reference, { rotatedAt: Timestamp.fromMillis(now) });

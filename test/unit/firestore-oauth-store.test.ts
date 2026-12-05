@@ -101,7 +101,7 @@ describe("FirestoreOAuthStore", () => {
     expect(purge).toBeGreaterThan(code.expiresAt + 86_400_000);
   });
 
-  it("rotates a refresh token once and reports reuse afterwards", async () => {
+  it("rotates a refresh token once and reports reuse after the grace window", async () => {
     const { store } = setup();
     const token = {
       kind: "refresh" as const,
@@ -111,16 +111,43 @@ describe("FirestoreOAuthStore", () => {
       expiresAt: 9_000,
     };
     await store.saveToken("rt", token);
-    expect(await store.rotateRefreshToken("rt", 1)).toEqual({
+    expect(await store.rotateRefreshToken("rt", 1_000, 60_000)).toEqual({
       status: "ok",
       token,
     });
-    expect(await store.rotateRefreshToken("rt", 2)).toEqual({
+    expect(await store.rotateRefreshToken("rt", 62_000, 60_000)).toEqual({
       status: "reused",
       grantId: "g1",
     });
-    expect(await store.rotateRefreshToken("none", 2)).toEqual({
+    expect(await store.rotateRefreshToken("none", 2, 60_000)).toEqual({
       status: "missing",
+    });
+  });
+
+  it("accepts a repeat within the grace window without moving the rotation time", async () => {
+    const { store } = setup();
+    const token = {
+      kind: "refresh" as const,
+      grantId: "g1",
+      uid: "alice",
+      clientId: "c1",
+      expiresAt: 900_000,
+    };
+    await store.saveToken("rt", token);
+    await store.rotateRefreshToken("rt", 1_000, 60_000);
+    expect(await store.rotateRefreshToken("rt", 40_000, 60_000)).toEqual({
+      status: "ok",
+      token,
+      replayed: true,
+    });
+    // The window is measured from the original rotation, not the repeat.
+    expect(await store.rotateRefreshToken("rt", 61_000, 60_000)).toMatchObject({
+      status: "ok",
+      replayed: true,
+    });
+    expect(await store.rotateRefreshToken("rt", 61_001, 60_000)).toEqual({
+      status: "reused",
+      grantId: "g1",
     });
   });
 
@@ -133,7 +160,7 @@ describe("FirestoreOAuthStore", () => {
       clientId: "c1",
       expiresAt: 9_000,
     });
-    expect(await store.rotateRefreshToken("at", 1)).toEqual({
+    expect(await store.rotateRefreshToken("at", 1, 60_000)).toEqual({
       status: "missing",
     });
   });
