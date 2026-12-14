@@ -17,6 +17,7 @@ import {
 } from "./adapters/firebase-storage.js";
 import { FirestoreAccountDataStore } from "./adapters/firestore-account-data.js";
 import { FirestoreEntitlementReader } from "./adapters/firestore-entitlements.js";
+import { createFirestoreInvitations } from "./adapters/firestore-invitations.js";
 import { FirestoreNoteRepository } from "./adapters/firestore.js";
 import { FirestoreOAuthStore } from "./adapters/firestore-oauth-store.js";
 import { FirestoreRateLimitStore } from "./adapters/firestore-rate-limit-store.js";
@@ -77,6 +78,12 @@ const dataStorageBucket = defineString("NOTEDUDE_STORAGE_BUCKET", {
     "Storage bucket of NOTEDUDE_DATA_PROJECT_ID, required when it is set; empty otherwise",
 });
 
+const inviteAdminUids = defineString("MCP_INVITE_ADMIN_UIDS", {
+  default: "",
+  description:
+    "Comma-separated Firebase Auth UIDs permitted to queue MCP invitations",
+});
+
 function firebaseTarget(): FirebaseTarget {
   return resolveFirebaseTarget({
     dataProjectId: dataProjectId.value(),
@@ -110,6 +117,19 @@ function buildApp(): Express {
     },
   });
 
+  const invitations = createFirestoreInvitations({
+    firestore,
+    limiter,
+    adminUids: new Set(
+      inviteAdminUids
+        .value()
+        .split(",")
+        .map((uid) => uid.trim())
+        .filter(Boolean),
+    ),
+    connectorUrl: oauth.resource,
+  });
+
   const openAi = new OpenAI({ apiKey: openAiApiKey.value() });
   const ai = new OpenAiProcessor(openAi, {
     transcriptionModel: transcriptionModel.value(),
@@ -136,6 +156,9 @@ function buildApp(): Express {
             globalPerDay: GLOBAL_AUDIO_NOTES_PER_DAY,
           }),
         }),
+        invitations.isAdmin(uid)
+          ? (input) => invitations.invite(uid, input)
+          : undefined,
       ),
     accountData: new AccountDataService({
       store: new FirestoreAccountDataStore(firestore, bucket),

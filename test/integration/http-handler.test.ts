@@ -8,7 +8,10 @@ import { AccountDataService } from "../../src/application/account-data-service.j
 import { NoteDudeService } from "../../src/application/notedude-service.js";
 import { OAuthService } from "../../src/oauth/service.js";
 import { RateLimiter } from "../../src/rate-limit.js";
-import { createNoteDudeMcpServer } from "../../src/mcp/server.js";
+import {
+  createNoteDudeMcpServer,
+  type InviteUser,
+} from "../../src/mcp/server.js";
 import {
   FakeAccountDataStore,
   FakeIdentityVerifier,
@@ -35,6 +38,7 @@ const ACCEPT = "application/json, text/event-stream";
 
 async function build(
   options: {
+    inviteUser?: InviteUser;
     limits?: {
       mcpPerHour?: number;
       registerGlobalPerHour?: number;
@@ -72,6 +76,7 @@ async function build(
         ai: new FakeAiProcessor(),
         entitlements: new FakeEntitlements(),
       }),
+      uid === "alice" ? options.inviteUser : undefined,
     );
   });
   const accountStore = new FakeAccountDataStore();
@@ -679,5 +684,55 @@ describe("mobile sign-in by Firebase ID token exchange", () => {
     // Unknown token, but it must be judged, not rejected as too large.
     expect(response.status).toBe(400);
     expect(field(response, "error")).toBe("invalid_grant");
+  });
+});
+
+describe("admin invitations", () => {
+  it("hides and rejects the tool for regular users and requires admin confirmation", async () => {
+    const inviteUser = vi.fn<InviteUser>(async ({ email }) => ({
+      email,
+      status: "queued",
+    }));
+    const { app } = await build({ inviteUser });
+    const admin = await connect(app, "token-alice");
+    const user = await connect(app, "token-bob");
+    const list = (accessToken: string) =>
+      request(app)
+        .post("/mcp")
+        .set("Authorization", `Bearer ${accessToken}`)
+        .set("Accept", ACCEPT)
+        .send({ jsonrpc: "2.0", id: 8, method: "tools/list" });
+    expect((await list(admin.accessToken)).text).toContain("invite_user");
+    expect((await list(user.accessToken)).text).not.toContain("invite_user");
+
+    const email = "friend@example.com";
+    const denied = await callTool(app, user.accessToken, "invite_user", {
+      email,
+      confirmed: true,
+    });
+    expect(denied.text).toContain("not found");
+    const unconfirmed = await callTool(app, admin.accessToken, "invite_user", {
+      email,
+    });
+    expect(unconfirmed.text).toContain('"isError":true');
+    const multiple = await callTool(app, admin.accessToken, "invite_user", {
+      email: "friend@example.com,other@example.com",
+      confirmed: true,
+    });
+    expect(multiple.text).toContain('"isError":true');
+    expect(inviteUser).not.toHaveBeenCalled();
+
+    const accepted = await callTool(app, admin.accessToken, "invite_user", {
+      email,
+      first_name: "Sam",
+      confirmed: true,
+    });
+    expect(field(accepted, "result")).toMatchObject({
+      structuredContent: { email, status: "queued" },
+    });
+    expect(inviteUser).toHaveBeenCalledExactlyOnceWith({
+      email,
+      firstName: "Sam",
+    });
   });
 });

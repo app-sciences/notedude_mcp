@@ -1,5 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod/v4";
+import { InviteInputError, NotInviteAdminError } from "@notedude/core";
+
+import { InviteQuotaError } from "../adapters/firestore-invitations.js";
 
 import {
   AudioNoteProcessingError,
@@ -73,6 +76,9 @@ function errorResult(error: unknown) {
     };
   }
   const text =
+    error instanceof InviteInputError ||
+    error instanceof NotInviteAdminError ||
+    error instanceof InviteQuotaError ||
     error instanceof AudioInputError ||
     error instanceof FileInputError ||
     error instanceof NoteInputError ||
@@ -86,7 +92,15 @@ function errorResult(error: unknown) {
   };
 }
 
-export function createNoteDudeMcpServer(service: NoteDudeService): McpServer {
+export type InviteUser = (input: {
+  email: string;
+  firstName?: string;
+}) => Promise<{ email: string; status: "queued" | "already_invited" }>;
+
+export function createNoteDudeMcpServer(
+  service: NoteDudeService,
+  inviteUser?: InviteUser,
+): McpServer {
   const server = new McpServer({ name: "notedude", version: "0.1.0" });
 
   server.registerTool(
@@ -403,6 +417,43 @@ export function createNoteDudeMcpServer(service: NoteDudeService): McpServer {
       }
     },
   );
+
+  if (inviteUser) {
+    server.registerTool(
+      "invite_user",
+      {
+        title: "Invite someone to NoteDude MCP",
+        description:
+          "Queue a setup email for one recipient. Ask the administrator to confirm the recipient before calling.",
+        annotations: { readOnlyHint: false, openWorldHint: true },
+        inputSchema: {
+          email: z.string().trim().max(254).pipe(z.email()),
+          first_name: z.string().max(80).optional(),
+          confirmed: z
+            .literal(true)
+            .describe(
+              "The administrator confirmed sending to this email address",
+            ),
+        },
+        outputSchema: {
+          email: z.string(),
+          status: z.enum(["queued", "already_invited"]),
+        },
+      },
+      async ({ email, first_name }) => {
+        try {
+          return successResult(
+            await inviteUser({
+              email,
+              ...(first_name === undefined ? {} : { firstName: first_name }),
+            }),
+          );
+        } catch (error) {
+          return errorResult(error);
+        }
+      },
+    );
+  }
 
   return server;
 }

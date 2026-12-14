@@ -244,3 +244,37 @@ and validated structured content.
 
 A Claude artifact reaches the service through the artifact `mcp` capability, which calls the
 viewer's own connector with the viewer's credentials, so the page never holds a token.
+
+## MCP invitation email
+
+An administrator can call `invite_user` through the same MCP connector used for
+notes. In the admin artifact, show the recipient and ask for explicit confirmation
+before calling with `{ "email": "person@example.com", "confirmed": true }`.
+An optional `first_name` personalizes the greeting. The response is `queued` or
+`already_invited`. The queue status reflects the Firestore commit. Check the
+extension's delivery status to confirm SMTP delivery. This tool sends onboarding
+instructions and does not grant access to another user's notes.
+
+1. Verify the data project for the deployment. The service uses
+   `NOTEDUDE_DATA_PROJECT_ID` when set and the host project otherwise. In that
+   project, verify that Firestore rules prohibit client reads and writes to `mcpInviteMail` and `mcpInvites`. Check
+   for overlapping wildcard rules that grant access.
+2. Install the [Firebase Trigger Email extension](https://firebase.google.com/docs/extensions/official/firestore-send-email)
+   in that project. Select its default Firestore database and set the email
+   documents collection to `mcpInviteMail`. Configure SMTP and a verified default
+   sender. The Functions runtime service account needs write access to these
+   collections in the data project.
+3. Set the host deployment's `MCP_INVITE_ADMIN_UIDS` variable to the comma-separated
+   Firebase Auth UIDs from the **data project**, then deploy. An empty value
+   disables the tool. The email uses the deployed `PUBLIC_BASE_URL` through the
+   same resource URL used for OAuth discovery.
+4. Verify that a regular user cannot list or invoke the tool. From an admin
+   connector, invite a test address you control, check
+   [delivery status](https://firebase.google.com/docs/extensions/official/firestore-send-email/delivery-status),
+   and follow the setup steps in the received message.
+
+The service accepts at most ten invite attempts per admin per UTC day. An
+audit record in `mcpInvites` prevents duplicate queue entries for a normalized
+address. It shares its document ID with the delivery document in `mcpInviteMail`.
+For delivery errors, use the extension's delivery controls on the original mail
+document.

@@ -49,6 +49,7 @@ jobs:
           OPENAI_TRANSCRIPTION_MODEL: ${{ vars.OPENAI_TRANSCRIPTION_MODEL }}
           OPENAI_SUMMARY_MODEL: ${{ vars.OPENAI_SUMMARY_MODEL }}
           NOTEDUDE_DATA_PROJECT_ID: ${{ vars.NOTEDUDE_DATA_PROJECT_ID }}
+          MCP_INVITE_ADMIN_UIDS: ${{ vars.MCP_INVITE_ADMIN_UIDS }}
           NOTEDUDE_STORAGE_BUCKET: ${{ vars.NOTEDUDE_STORAGE_BUCKET }}
         run: |
           {
@@ -58,6 +59,7 @@ jobs:
             echo "OPENAI_TRANSCRIPTION_MODEL=${OPENAI_TRANSCRIPTION_MODEL:-gpt-transcribe}"
             echo "OPENAI_SUMMARY_MODEL=$OPENAI_SUMMARY_MODEL"
             echo "NOTEDUDE_DATA_PROJECT_ID=$NOTEDUDE_DATA_PROJECT_ID"
+            echo "MCP_INVITE_ADMIN_UIDS=$MCP_INVITE_ADMIN_UIDS"
             echo "NOTEDUDE_STORAGE_BUCKET=$NOTEDUDE_STORAGE_BUCKET"
           } > ".env.$FIREBASE_PROJECT_ID"
       - name: Deploy functions and hosting
