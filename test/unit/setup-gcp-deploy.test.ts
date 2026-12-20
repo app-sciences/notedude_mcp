@@ -28,8 +28,10 @@ function run(args: string[], env: Record<string, string> = {}) {
   dirs.push(dir);
   const log = join(dir, "gcloud.log");
   writeFileSync(log, "");
-  // Nothing exists yet (every describe fails), the project number is 123, and a binding for
-  // FAIL_ROLE is refused, the way gcloud refuses a role that does not exist.
+  // Nothing exists yet (every describe fails), the project number is 123, a binding for
+  // FAIL_ROLE is always refused, the way gcloud refuses a role that does not exist, and a call
+  // containing FLAKY is refused twice and then accepted, the way IAM refuses a grant to an
+  // account created a moment ago.
   writeFileSync(
     join(dir, "gcloud"),
     `#!/usr/bin/env bash
@@ -39,6 +41,10 @@ case "$*" in
   *" describe "*) exit 1 ;;
   *"--role \${FAIL_ROLE:-none} "*) echo "role not supported" >&2; exit 1 ;;
 esac
+if [ -n "\${FLAKY:-}" ] && [[ "$*" == *"$FLAKY"* ]]; then
+  n=$(grep -cF -- "$FLAKY" "$GCLOUD_LOG")
+  if [ "$n" -le 2 ]; then echo "service account does not exist" >&2; exit 1; fi
+fi
 exit 0
 `,
   );
@@ -50,6 +56,7 @@ exit 0
       ...env,
       PATH: `${dir}:${process.env.PATH}`,
       GCLOUD_LOG: log,
+      RETRY_WAIT: "0",
     },
   });
   const calls = readFileSync(log, "utf8").split("\n").filter(Boolean);
@@ -180,5 +187,23 @@ describe("ops/setup-gcp-deploy.sh", () => {
     expect(providerCall(calls)).not.toBe("");
     expect(code).toBe(1);
     expect(err).toContain("roles/firebasestorage.viewer");
+    expect(
+      calls.filter((c) => c.includes("--role roles/firebasestorage.viewer "))
+        .length,
+    ).toBeGreaterThan(1);
+  });
+
+  it("retries a grant refused while a just-created account propagates", () => {
+    for (const flaky of [
+      "--role roles/cloudfunctions.admin ",
+      `attribute.repository_id/${WEB_ID}`,
+    ]) {
+      const { code, err, calls } = run(
+        ["client-david-website-agent", "dev", "notedude_mcp", "notedude2"],
+        { FLAKY: flaky },
+      );
+      expect(code, err).toBe(0);
+      expect(calls.filter((c) => c.includes(flaky))).toHaveLength(3);
+    }
   });
 });
