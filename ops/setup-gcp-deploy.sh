@@ -1,49 +1,95 @@
 #!/usr/bin/env bash
 # One-time setup that lets GitHub Actions deploy to a Firebase project WITHOUT a stored key.
 # GitHub proves who it is to Google with a short-lived token (Workload Identity Federation),
-# and Google lets only the named repositories, running in the named GitHub environment,
-# act as a deploy-only service account. Nothing secret is created or copied anywhere.
+# and Google lets only the named repositories, running in this project's GitHub environment
+# on main, act as a deploy-only service account. Nothing secret is created or copied anywhere.
 #
 # Run it once per Firebase project, signed in to gcloud as an owner of that project (Cloud
 # Shell is easiest). It is safe to run again, for example to add a repository:
 #
-#   ops/setup-gcp-deploy.sh <project-id> <dev|production> <owner/repo> [<owner/repo> ...]
-#   ops/setup-gcp-deploy.sh notedude-dev dev app-sciences/notedude_mcp app-sciences/notedude2
+#   ops/setup-gcp-deploy.sh <project-id> <dev|production> <repo> [<repo> ...]
+#   ops/setup-gcp-deploy.sh client-david-website-agent dev notedude_mcp notedude2
+#   ops/setup-gcp-deploy.sh notedude-mcp production notedude_mcp notedude2
 #
-# It ends by printing the values to put in the GitHub environment.
+# It ends by printing the values to put in each repository's GitHub environment.
 set -euo pipefail
 
-if [ "$#" -lt 3 ]; then
+usage() {
   sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2
   exit 2
-fi
+}
+
+[ "$#" -ge 3 ] || usage
 
 PROJECT="$1"
 ENVIRONMENT="$2"
 shift 2
-REPOS=("$@")
+
+# Google matches the token's numeric ids, never names: a deleted repository or organization
+# name can be registered again by someone else, an id cannot be reused. To allow another
+# repository, add it here (its id: gh api repos/app-sciences/<repo> --jq .id).
+OWNER="app-sciences"
+OWNER_ID="209941456"
+repo_id() {
+  case "$1" in
+    notedude_mcp) echo 1347666639 ;;
+    notedude2) echo 1192003909 ;;
+    *) return 1 ;;
+  esac
+}
+
+case "$ENVIRONMENT" in
+  # dev also accepts the web app's pull request previews, which deploy from any branch to
+  # short-lived preview channels.
+  dev) TRUST="(assertion.environment == 'dev' && assertion.ref == 'refs/heads/main') || assertion.environment == 'preview'" ;;
+  production) TRUST="assertion.environment == 'production' && assertion.ref == 'refs/heads/main'" ;;
+  *)
+    echo "Environment must be dev or production, not '${ENVIRONMENT}'." >&2
+    exit 2
+    ;;
+esac
+
+REPOS=()
+IDS=()
+for arg in "$@"; do
+  name="${arg#"${OWNER}/"}"
+  if [ "$name" = "$arg" ] && [ "${arg#*/}" != "$arg" ]; then
+    echo "Only ${OWNER} repositories are known, not '${arg}'." >&2
+    exit 2
+  fi
+  if ! id="$(repo_id "$name")"; then
+    echo "Unknown repository '${arg}'. Add its numeric id to repo_id() in $0." >&2
+    exit 2
+  fi
+  REPOS+=("$name")
+  IDS+=("$id")
+done
 
 POOL="github"
 PROVIDER="github"
 SA_NAME="github-deploy"
 SA="${SA_NAME}@${PROJECT}.iam.gserviceaccount.com"
 
-# The roles the previous key-based deploy used successfully (see README), plus the two the web
-# app needs to publish Firestore and Storage rules and Firestore indexes. If a deploy is ever
-# refused, the error names the missing permission: add the role that holds it here and re-run.
+# What a deploy of the MCP service (functions, hosting) and of the web app (hosting, Firestore
+# and Storage rules, Firestore indexes) uses, and no more. If a deploy is ever refused, its error
+# names the missing permission: add the role that holds it here and run this again.
 ROLES=(
-  roles/cloudfunctions.admin
-  roles/firebasehosting.admin
-  roles/iam.serviceAccountUser
-  roles/artifactregistry.writer
-  roles/cloudbuild.builds.editor
-  roles/firebaserules.admin
-  roles/datastore.indexAdmin
+  roles/cloudfunctions.admin              # create and update functions, set their invoker
+  roles/iam.serviceAccountUser            # run functions as the runtime service account
+  roles/artifactregistry.writer           # function container images
+  roles/cloudbuild.builds.editor          # function builds
+  roles/cloudscheduler.admin              # the attachment sweep's schedule, read every deploy
+  roles/secretmanager.viewer              # the CLI reads OPENAI_API_KEY's latest version
+  roles/serviceusage.serviceUsageConsumer # the CLI checks required APIs on every deploy
+  roles/firebasehosting.admin             # both sites, and the web app's preview channels
+  roles/firebaserules.admin               # the web app's Firestore and Storage rules
+  roles/datastore.indexAdmin              # the web app's Firestore indexes
+  roles/firebasestorage.viewer            # the default bucket the Storage rules apply to
 )
 
-echo "Project:     ${PROJECT}"
-echo "Environment: ${ENVIRONMENT}"
-echo "Repos:       ${REPOS[*]}"
+echo "Project:      ${PROJECT}"
+echo "Environment:  ${ENVIRONMENT}"
+echo "Repositories: ${REPOS[*]}"
 echo
 
 gcloud services enable \
@@ -58,9 +104,14 @@ if ! gcloud iam service-accounts describe "$SA" --project "$PROJECT" >/dev/null 
     --display-name "GitHub Actions deploy" --project "$PROJECT"
 fi
 
+# Grant every role before giving up on any, so one refused role does not leave the rest of the
+# setup undone. The refused ones are listed at the end.
+refused=()
 for role in "${ROLES[@]}"; do
-  gcloud projects add-iam-policy-binding "$PROJECT" \
-    --member "serviceAccount:${SA}" --role "$role" --condition=None --quiet >/dev/null
+  if ! gcloud projects add-iam-policy-binding "$PROJECT" \
+    --member "serviceAccount:${SA}" --role "$role" --condition=None --quiet >/dev/null; then
+    refused+=("$role")
+  fi
 done
 
 if ! gcloud iam workload-identity-pools describe "$POOL" \
@@ -69,11 +120,10 @@ if ! gcloud iam workload-identity-pools describe "$POOL" \
     --location global --display-name "GitHub Actions" --project "$PROJECT"
 fi
 
-# Only these repositories, and only jobs running in this GitHub environment, can sign in.
-repo_list=""
-for repo in "${REPOS[@]}"; do repo_list+="'${repo}',"; done
-CONDITION="assertion.repository in [${repo_list%,}] && assertion.environment == '${ENVIRONMENT}'"
-MAPPING="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.environment=assertion.environment"
+id_list=""
+for id in "${IDS[@]}"; do id_list+="'${id}', "; done
+CONDITION="assertion.repository_owner_id == '${OWNER_ID}' && assertion.repository_id in [${id_list%, }] && (${TRUST})"
+MAPPING="google.subject=assertion.sub,attribute.repository_id=assertion.repository_id,attribute.repository=assertion.repository,attribute.environment=assertion.environment,attribute.ref=assertion.ref"
 
 if gcloud iam workload-identity-pools providers describe "$PROVIDER" \
   --workload-identity-pool "$POOL" --location global --project "$PROJECT" >/dev/null 2>&1; then
@@ -83,14 +133,15 @@ else
 fi
 gcloud iam workload-identity-pools providers "$verb" "$PROVIDER" \
   --workload-identity-pool "$POOL" --location global --project "$PROJECT" \
+  --display-name "GitHub Actions" \
   --issuer-uri "https://token.actions.githubusercontent.com" \
   --attribute-mapping "$MAPPING" \
   --attribute-condition "$CONDITION"
 
-for repo in "${REPOS[@]}"; do
+for id in "${IDS[@]}"; do
   gcloud iam service-accounts add-iam-policy-binding "$SA" --project "$PROJECT" \
     --role roles/iam.workloadIdentityUser --quiet >/dev/null \
-    --member "principalSet://iam.googleapis.com/projects/${NUMBER}/locations/global/workloadIdentityPools/${POOL}/attribute.repository/${repo}"
+    --member "principalSet://iam.googleapis.com/projects/${NUMBER}/locations/global/workloadIdentityPools/${POOL}/attribute.repository_id/${id}"
 done
 
 WIF="projects/${NUMBER}/locations/global/workloadIdentityPools/${POOL}/providers/${PROVIDER}"
@@ -102,6 +153,17 @@ echo "  GCP_WIF_PROVIDER    = ${WIF}"
 echo
 echo "or, with the gh CLI signed in:"
 for repo in "${REPOS[@]}"; do
-  echo "  gh variable set FIREBASE_PROJECT_ID --env ${ENVIRONMENT} --repo ${repo} --body '${PROJECT}'"
-  echo "  gh variable set GCP_WIF_PROVIDER --env ${ENVIRONMENT} --repo ${repo} --body '${WIF}'"
+  envs=("$ENVIRONMENT")
+  if [ "$ENVIRONMENT" = dev ] && [ "$repo" = notedude2 ]; then envs+=(preview); fi
+  for env in "${envs[@]}"; do
+    echo "  gh variable set FIREBASE_PROJECT_ID --env ${env} --repo ${OWNER}/${repo} --body '${PROJECT}'"
+    echo "  gh variable set GCP_WIF_PROVIDER --env ${env} --repo ${OWNER}/${repo} --body '${WIF}'"
+  done
 done
+
+if [ "${#refused[@]}" -gt 0 ]; then
+  echo >&2
+  echo "These roles were NOT granted (see the errors above): ${refused[*]}" >&2
+  echo "Grant them in the Cloud console (IAM) to ${SA}, or fix the list and run this again." >&2
+  exit 1
+fi

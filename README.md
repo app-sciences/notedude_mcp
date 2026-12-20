@@ -113,15 +113,19 @@ For local emulation copy `.env.example` to `.env.local` and `.secret.local.examp
 `.secret.local`, replace every placeholder, then run
 `npx firebase-tools emulators:start --only functions,firestore,storage,hosting`.
 
-## Current state of Firebase projects
+## Firebase projects
 
-| Project                      | Role                                                                                                                                                                                  |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `client-david-website-agent` | Host project: runs this service (Cloud Functions, Hosting, secrets, billing).                                                                                                         |
-| `notedude2`                  | Data project: the users, notes and attachments this service serves, and the production NoteDude web app. See [Serving data from another project](#serving-data-from-another-project). |
+Each environment is one Firebase project that runs this service **and** the NoteDude web app
+([notedude2](https://github.com/app-sciences/notedude2)), and serves its own users, notes and
+attachments (`NOTEDUDE_DATA_PROJECT_ID` stays empty):
 
-The target setup is a dev project and a production project, each hosting the web app and this
-service (see "Deploying: dev, then release to production"). Locally, use the emulators (see
+| Environment | Firebase project             | Deployed by                                     |
+| ----------- | ---------------------------- | ----------------------------------------------- |
+| DEV         | `client-david-website-agent` | every merge to `main` (`deploy.yml`)            |
+| PROD        | `notedude-mcp`               | Actions > Release to production (`release.yml`) |
+
+The service keeps the project's default Hosting site in both projects; the web app deploys to a
+second site of its own, so neither deploy can replace the other. Locally, use the emulators (see
 "Local validation").
 
 ## Firebase configuration and deployment
@@ -182,7 +186,7 @@ service (see "Deploying: dev, then release to production"). Locally, use the emu
 
 ### Deploying: dev, then release to production
 
-Two Firebase projects, each hosting the web app and this service, with no stored keys:
+The two projects above, with no stored keys:
 
 - **Merge to `main`** deploys to **dev** (`.github/workflows/deploy.yml`) and smoke-tests it.
 - **Production** changes only when someone runs **Actions > Release to production**
@@ -197,44 +201,53 @@ gh workflow run release.yml -f redeploy=v1.2.0
 ```
 
 Authentication uses Workload Identity Federation: GitHub proves its identity to Google for each
-run, so there is no service account key to leak or rotate. The trust is limited to this
-repository and to the matching GitHub environment (`dev` or `production`).
+run, so there is no service account key to leak or rotate. Google trusts a run only when its
+numeric repository and organization ids are allowed, it runs in that project's GitHub
+environment, and it runs on `main` (the DEV project also accepts the web app's `preview`
+environment, for pull request previews). Names are never trusted: a deleted name can be
+registered again by someone else, an id cannot.
 
-One-time setup per project (run as an owner of that Firebase project; dev and production can be
+One-time setup per project (run as an owner of that Firebase project; DEV and PROD are
 different Google accounts):
 
-1. Create the Hosting site for this service and the secret, and do the first deployment by hand
-   (steps 1 to 8 above). That first deploy enables the needed APIs, which CI cannot do.
-2. Create the deploy identity and trust:
+1. **DEV already runs this service.** For PROD, do the first deployment by hand from an
+   up-to-date `main` (steps 1 to 8 above; in step 1 map the `mcp` target to the project's
+   default site, `notedude-mcp`, which the web app does not use). That first deploy enables the
+   APIs and the artifact cleanup policy, which CI does not set up.
+2. Create the deploy identity and trust, once per project, for both repositories, in Cloud Shell:
 
    ```sh
-   ops/setup-gcp-deploy.sh <project-id> dev <owner>/<repo>
-   ops/setup-gcp-deploy.sh <project-id> production <owner>/<repo>
+   ops/setup-gcp-deploy.sh client-david-website-agent dev notedude_mcp notedude2
+   ops/setup-gcp-deploy.sh notedude-mcp production notedude_mcp notedude2
    ```
 
-   List every repository allowed to deploy (this one and the web app) as extra arguments. The
-   script prints the variable values and the `gh variable set` commands for step 3.
+   It creates `github-deploy@<project>.iam.gserviceaccount.com` with only the roles a deploy uses
+   (listed in the script, and in `docs/specs/001-notedude-mcp-service.md`), and prints the
+   variable values and `gh variable set` commands for step 3. It is safe to run again.
 
-3. In GitHub, create environments `dev` and `production`, and set these variables on each:
+3. In GitHub, create environments `dev` and `production`, each limited to the `main` branch
+   (Settings > Environments > Deployment branches), and set these variables on each:
 
-   | Variable                     | Value                                                               |
-   | ---------------------------- | ------------------------------------------------------------------- |
-   | `FIREBASE_PROJECT_ID`        | The Firebase project id                                             |
-   | `FIREBASE_HOSTING_SITE`      | This service's Hosting site id                                      |
-   | `GCP_WIF_PROVIDER`           | Printed by the setup script                                         |
-   | `AUTH_WEB_API_KEY`           | The project's web API key                                           |
-   | `OPENAI_SUMMARY_MODEL`       | Enabled OpenAI text model (may be a repository-level variable)      |
-   | `PUBLIC_BASE_URL`            | Optional, default `https://<site>.web.app`; set for a custom domain |
-   | `AUTH_DOMAIN`                | Optional, default `<project-id>.firebaseapp.com`                    |
-   | `OPENAI_TRANSCRIPTION_MODEL` | Optional, default `gpt-transcribe`                                  |
-   | `NOTEDUDE_DATA_PROJECT_ID`   | Optional: project whose data is served (below)                      |
-   | `NOTEDUDE_STORAGE_BUCKET`    | Optional: that project's Storage bucket                             |
+   | Variable                     | DEV                                              | PROD                        |
+   | ---------------------------- | ------------------------------------------------ | --------------------------- |
+   | `FIREBASE_PROJECT_ID`        | `client-david-website-agent`                     | `notedude-mcp`              |
+   | `FIREBASE_HOSTING_SITE`      | `client-david-website-agent`                     | `notedude-mcp`              |
+   | `GCP_WIF_PROVIDER`           | printed by the setup script                      | printed by the setup script |
+   | `AUTH_WEB_API_KEY`           | the project's web API key                        | the project's web API key   |
+   | `OPENAI_SUMMARY_MODEL`       | enabled OpenAI text model                        | enabled OpenAI text model   |
+   | `PUBLIC_BASE_URL`            | optional, default `https://<site>.web.app`       | set for a custom domain     |
+   | `AUTH_DOMAIN`                | optional, default `<project-id>.firebaseapp.com` | same                        |
+   | `OPENAI_TRANSCRIPTION_MODEL` | optional, default `gpt-transcribe`               | same                        |
 
-   A missing required variable fails the run with the list of what is missing.
+   Leave `NOTEDUDE_DATA_PROJECT_ID` and `NOTEDUDE_STORAGE_BUCKET` unset: each project serves its
+   own data. A missing required variable fails the run with the list of what is missing.
 
-4. Add required reviewers to the `production` environment so a release waits for approval.
-5. Delete the old `firebase` environment and the `FIREBASE_SERVICE_ACCOUNT` secret. The
-   `OPENAI_API_KEY` secret stays in Firebase Secret Manager and CI never touches it.
+4. Add yourself as a required reviewer on the `production` environment, so a release waits for
+   approval.
+5. After the first green keyless deploy to DEV, delete the old `firebase` environment and its
+   `FIREBASE_SERVICE_ACCOUNT` secret, and disable that key in the Cloud console (IAM > Service
+   accounts > Keys). The `OPENAI_API_KEY` secret stays in Firebase Secret Manager and CI never
+   touches it.
 
 This workflow set was written without being run end to end; expect to fix small things on the
 first dev deploy. If tag creation is later restricted by a ruleset, allow the `github-actions` bot.

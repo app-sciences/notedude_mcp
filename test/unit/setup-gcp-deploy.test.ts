@@ -1,5 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -13,7 +19,8 @@ const WEB_ID = "1192003909";
 
 const dirs: string[] = [];
 afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0))
+    rmSync(dir, { recursive: true, force: true });
 });
 
 function run(args: string[], env: Record<string, string> = {}) {
@@ -38,18 +45,30 @@ exit 0
   chmodSync(join(dir, "gcloud"), 0o755);
   const result = spawnSync("bash", ["ops/setup-gcp-deploy.sh", ...args], {
     encoding: "utf8",
-    env: { ...process.env, ...env, PATH: `${dir}:${process.env.PATH}`, GCLOUD_LOG: log },
+    env: {
+      ...process.env,
+      ...env,
+      PATH: `${dir}:${process.env.PATH}`,
+      GCLOUD_LOG: log,
+    },
   });
   const calls = readFileSync(log, "utf8").split("\n").filter(Boolean);
   return { code: result.status, out: result.stdout, err: result.stderr, calls };
 }
 
 const providerCall = (calls: string[]) =>
-  calls.find((c) => c.startsWith("iam workload-identity-pools providers create-oidc")) ?? "";
+  calls.find((c) =>
+    c.startsWith("iam workload-identity-pools providers create-oidc"),
+  ) ?? "";
 
 describe("ops/setup-gcp-deploy.sh", () => {
   it("grants the deploy account every role a deploy of this service and the web app needs", () => {
-    const { code, calls } = run(["client-david-website-agent", "dev", "notedude_mcp", "notedude2"]);
+    const { code, calls } = run([
+      "client-david-website-agent",
+      "dev",
+      "notedude_mcp",
+      "notedude2",
+    ]);
     expect(code).toBe(0);
     const roles = calls
       .filter((c) => c.startsWith("projects add-iam-policy-binding"))
@@ -69,7 +88,9 @@ describe("ops/setup-gcp-deploy.sh", () => {
         "roles/firebasestorage.viewer",
       ]),
     );
-    for (const call of calls.filter((c) => c.startsWith("projects add-iam-policy-binding"))) {
+    for (const call of calls.filter((c) =>
+      c.startsWith("projects add-iam-policy-binding"),
+    )) {
       expect(call).toContain(
         "serviceAccount:github-deploy@client-david-website-agent.iam.gserviceaccount.com",
       );
@@ -77,12 +98,23 @@ describe("ops/setup-gcp-deploy.sh", () => {
   });
 
   it("trusts dev only from main, by numeric ids, plus the web app's preview environment", () => {
-    const { code, calls } = run(["client-david-website-agent", "dev", "notedude_mcp", "notedude2"]);
+    const { code, calls } = run([
+      "client-david-website-agent",
+      "dev",
+      "notedude_mcp",
+      "notedude2",
+    ]);
     expect(code).toBe(0);
     const provider = providerCall(calls);
-    expect(provider).toContain("--issuer-uri https://token.actions.githubusercontent.com");
-    expect(provider).toContain(`assertion.repository_owner_id == '${OWNER_ID}'`);
-    expect(provider).toContain(`assertion.repository_id in ['${MCP_ID}', '${WEB_ID}']`);
+    expect(provider).toContain(
+      "--issuer-uri https://token.actions.githubusercontent.com",
+    );
+    expect(provider).toContain(
+      `assertion.repository_owner_id == '${OWNER_ID}'`,
+    );
+    expect(provider).toContain(
+      `assertion.repository_id in ['${MCP_ID}', '${WEB_ID}']`,
+    );
     expect(provider).toContain(
       "(assertion.environment == 'dev' && assertion.ref == 'refs/heads/main') || assertion.environment == 'preview'",
     );
@@ -90,7 +122,12 @@ describe("ops/setup-gcp-deploy.sh", () => {
   });
 
   it("trusts production only from main, and never a preview", () => {
-    const { code, calls } = run(["notedude-mcp", "production", "notedude_mcp", "notedude2"]);
+    const { code, calls } = run([
+      "notedude-mcp",
+      "production",
+      "notedude_mcp",
+      "notedude2",
+    ]);
     expect(code).toBe(0);
     const provider = providerCall(calls);
     expect(provider).toContain(
@@ -100,17 +137,28 @@ describe("ops/setup-gcp-deploy.sh", () => {
   });
 
   it("lets each repository act as the deploy account by its numeric id", () => {
-    const { calls, out } = run(["notedude-mcp", "production", "app-sciences/notedude_mcp", "notedude2"]);
-    const bindings = calls.filter((c) => c.startsWith("iam service-accounts add-iam-policy-binding"));
+    const { calls, out } = run([
+      "notedude-mcp",
+      "production",
+      "app-sciences/notedude_mcp",
+      "notedude2",
+    ]);
+    const bindings = calls.filter((c) =>
+      c.startsWith("iam service-accounts add-iam-policy-binding"),
+    );
     expect(bindings).toHaveLength(2);
     for (const id of [MCP_ID, WEB_ID]) {
-      expect(bindings.some((b) =>
-        b.includes(
-          `principalSet://iam.googleapis.com/projects/123/locations/global/workloadIdentityPools/github/attribute.repository_id/${id}`,
+      expect(
+        bindings.some((b) =>
+          b.includes(
+            `principalSet://iam.googleapis.com/projects/123/locations/global/workloadIdentityPools/github/attribute.repository_id/${id}`,
+          ),
         ),
-      )).toBe(true);
+      ).toBe(true);
     }
-    expect(out).toContain("projects/123/locations/global/workloadIdentityPools/github/providers/github");
+    expect(out).toContain(
+      "projects/123/locations/global/workloadIdentityPools/github/providers/github",
+    );
   });
 
   it("refuses an unknown repository or environment before touching the project", () => {
@@ -123,9 +171,12 @@ describe("ops/setup-gcp-deploy.sh", () => {
   });
 
   it("finishes the setup when a role is refused, then fails and names it", () => {
-    const { code, err, calls } = run(["client-david-website-agent", "dev", "notedude_mcp"], {
-      FAIL_ROLE: "roles/firebasestorage.viewer",
-    });
+    const { code, err, calls } = run(
+      ["client-david-website-agent", "dev", "notedude_mcp"],
+      {
+        FAIL_ROLE: "roles/firebasestorage.viewer",
+      },
+    );
     expect(providerCall(calls)).not.toBe("");
     expect(code).toBe(1);
     expect(err).toContain("roles/firebasestorage.viewer");

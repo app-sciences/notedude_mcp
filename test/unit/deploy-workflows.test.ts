@@ -15,15 +15,21 @@ const workflows = Object.fromEntries(
 describe("deploy workflows", () => {
   it("never read a service account key or a Firebase CI token", () => {
     for (const [file, text] of Object.entries(workflows)) {
-      expect(text, file).not.toMatch(/FIREBASE_SERVICE_ACCOUNT|credentials_json|FIREBASE_TOKEN|GOOGLE_APPLICATION_CREDENTIALS/);
+      expect(text, file).not.toMatch(
+        /FIREBASE_SERVICE_ACCOUNT|credentials_json|FIREBASE_TOKEN|GOOGLE_APPLICATION_CREDENTIALS/,
+      );
     }
   });
 
   it("sign in with the current google-github-actions/auth and a service account", () => {
     const shared = workflows["_deploy.yml"];
     expect(shared).toMatch(/uses: google-github-actions\/auth@v3\b/);
-    expect(shared).toMatch(/workload_identity_provider: \$\{\{ vars\.GCP_WIF_PROVIDER \}\}/);
-    expect(shared).toMatch(/service_account: github-deploy@\$\{\{ vars\.FIREBASE_PROJECT_ID \}\}\.iam\.gserviceaccount\.com/);
+    expect(shared).toMatch(
+      /workload_identity_provider: \$\{\{ vars\.GCP_WIF_PROVIDER \}\}/,
+    );
+    expect(shared).toMatch(
+      /service_account: github-deploy@\$\{\{ vars\.FIREBASE_PROJECT_ID \}\}\.iam\.gserviceaccount\.com/,
+    );
   });
 
   it("grant id-token: write wherever the shared deploy runs", () => {
