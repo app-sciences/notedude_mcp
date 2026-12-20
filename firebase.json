@@ -12,7 +12,8 @@
         "docs",
         "firebase-debug.log",
         "test",
-        "**/*.local"
+        "**/*.local",
+        "gha-creds-*.json"
       ],
       "predeploy": ["npm --prefix \"$RESOURCE_DIR\" run check"]
     }
