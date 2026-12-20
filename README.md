@@ -39,11 +39,13 @@ The durable behavior and data contract is in
 
 The service keeps existing NoteDude note documents compatible:
 
-- `users/{uid}/notes/{noteId}` contains the visible summary and inline tags.
+- `users/{uid}/notes/{noteId}` contains the visible summary, a link to the recording
+  (`[Recording.<ext>](attach:<id>)`) and inline tags.
 - `users/{uid}/audioNotes/{noteId}` contains transcript, summary, source metadata, models,
   and processing state.
-- `users/{uid}/audio-notes/{noteId}/source.<extension>` in Cloud Storage contains the
-  immutable original bytes.
+- `users/{uid}/attachments/{id}` in Cloud Storage contains the immutable original bytes,
+  stored with the web app's attachments so the note's link plays it there (#67). Recordings
+  made before that are under `users/{uid}/audio-notes/{noteId}/source.<extension>`.
 
 The source object is uploaded with a create-only generation precondition before either AI
 call. A later failure retains the object and records a sanitized failed state. The endpoint

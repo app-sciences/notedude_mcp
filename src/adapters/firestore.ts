@@ -16,7 +16,7 @@ import type {
   NoteRepository,
   UpdateNoteResult,
 } from "../application/ports.js";
-import { buildNoteContent, type NoteRecord } from "../domain/note.js";
+import { buildAudioNoteContent, type NoteRecord } from "../domain/note.js";
 
 function asMilliseconds(value: unknown): number {
   if (typeof value === "number" && Number.isFinite(value)) return value;
@@ -184,7 +184,11 @@ export class FirestoreNoteRepository implements NoteRepository {
   ): Promise<void> {
     const batch = this.firestore.batch();
     batch.set(this.#notes().doc(input.noteId), {
-      content: buildNoteContent("Audio note is being processed.", input.tags),
+      content: buildAudioNoteContent(
+        "Audio note is being processed.",
+        input.source.reference,
+        input.tags,
+      ),
       pinned: false,
       tagPinned: false,
       createdAt: input.createdAt,
@@ -203,7 +207,11 @@ export class FirestoreNoteRepository implements NoteRepository {
   async completeAudioNote(input: CompleteAudioNote): Promise<void> {
     const batch = this.firestore.batch();
     batch.update(this.#notes().doc(input.noteId), {
-      content: buildNoteContent(input.summary, input.tags),
+      content: buildAudioNoteContent(
+        input.summary,
+        input.source.reference,
+        input.tags,
+      ),
       updatedAt: FieldValue.serverTimestamp(),
     });
     batch.set(
@@ -228,7 +236,11 @@ export class FirestoreNoteRepository implements NoteRepository {
     const batch = this.firestore.batch();
     const noteReference = this.#notes().doc(input.noteId);
     const noteData = {
-      content: buildNoteContent("Audio note processing failed.", input.tags),
+      content: buildAudioNoteContent(
+        "Audio note processing failed.",
+        input.source.reference,
+        input.tags,
+      ),
       updatedAt: FieldValue.serverTimestamp(),
     };
     if (input.stage === "persistence") {

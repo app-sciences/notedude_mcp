@@ -122,9 +122,13 @@ Revokes a given access or refresh token and its grant. Always responds 200.
 Authenticated with the same bearer token. Requires the JSON body
 `{ "confirm": "delete-my-audio-data" }`.
 
-- Deletes the caller's Cloud Storage objects under `users/{uid}/audio-notes/`, their
-  `users/{uid}/audioNotes/*` documents, and the `users/{uid}/notes/*` documents that were
-  created from audio. Notes the user wrote in NoteDude are never touched.
+- Deletes the caller's Cloud Storage objects under `users/{uid}/audio-notes/`, the recordings
+  their audio notes link to (`users/{uid}/attachments/{id}`, found through `source.path` in
+  each `users/{uid}/audioNotes/*` document and only when that path is one of the caller's own
+  attachments, #67), their `users/{uid}/audioNotes/*` documents, and the `users/{uid}/notes/*`
+  documents that were created from audio. A recording already removed by the attachment sweep
+  is skipped. Notes the user wrote in NoteDude, and files they attached themselves, are never
+  touched.
 - Revokes all of the caller's OAuth grants.
 - This is an HTTP endpoint and **not** an MCP tool, so a prompt-injected model cannot trigger it.
 

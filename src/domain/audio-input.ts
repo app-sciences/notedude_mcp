@@ -90,6 +90,14 @@ export function decodeCanonicalBase64(
   return bytes;
 }
 
+/**
+ * The name an audio note's link shows (#67). Devices name files by an id (the iPhone app sends
+ * `<uuid>.m4a`), so the link reads `Recording.<ext>`; the sent name is kept in the metadata.
+ */
+export function recordingName(extension: string): string {
+  return `Recording.${extension}`;
+}
+
 export function sanitizeFilename(
   filename: string | undefined,
   extension: string,

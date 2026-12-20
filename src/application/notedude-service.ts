@@ -1,4 +1,8 @@
-import { decodeAudioInput, normalizeTags } from "../domain/audio-input.js";
+import {
+  decodeAudioInput,
+  normalizeTags,
+  recordingName,
+} from "../domain/audio-input.js";
 import {
   attachmentReference,
   decodeFileInput,
@@ -6,6 +10,7 @@ import {
 } from "../domain/file-input.js";
 import {
   ARCHIVED_TAG,
+  buildAudioNoteContent,
   buildNoteContent,
   extractTags,
   hasExactTag,
@@ -26,10 +31,10 @@ import type {
   AiProcessor,
   AttachmentStore,
   AudioNoteFailureStage,
+  AudioNoteSource,
   AudioSourceStore,
   EntitlementReader,
   NoteRepository,
-  StoredAudioSource,
 } from "./ports.js";
 
 /**
@@ -49,6 +54,8 @@ export interface CreatedAudioNote {
   status: "ready";
   /** Null when no audio was sent. */
   sourceUri: string | null;
+  /** The note's link to its recording, `[Recording.<ext>](attach:<id>)`; null without audio. */
+  audioReference: string | null;
   transcript: string;
   /** Null when the text was supplied as written and no summary was generated. */
   summary: string | null;
@@ -208,6 +215,15 @@ export class NoteDudeService {
       ...(input.filename === undefined ? {} : { filename: input.filename }),
     });
     const tags = normalizeTags(input.tags);
+    // The recording is stored as an attachment and the note links to it, so it can be played
+    // in the app (#67). The link exists from the first write, failed notes included.
+    const attachmentId = newAttachmentId();
+    const name = recordingName(audio.extension);
+    const reference = attachmentReference({
+      id: attachmentId,
+      filename: name,
+      mimeType: audio.mimeType,
+    });
     // What the note says and how it is tagged, once a spoken "pound pound <tag>" is applied.
     let body = text;
     let finalTags = tags;
@@ -217,7 +233,10 @@ export class NoteDudeService {
       const spoken = await this.#applySpokenTag(text, tags);
       body = spoken.body;
       finalTags = normalizeTags(spoken.tags);
-      if (buildNoteContent(body, finalTags).length > MAX_NOTE_CONTENT_LENGTH) {
+      if (
+        buildAudioNoteContent(body, reference, finalTags).length >
+        MAX_NOTE_CONTENT_LENGTH
+      ) {
         throw new NoteInputError(
           `A note may contain at most ${MAX_NOTE_CONTENT_LENGTH} characters, including tags.`,
         );
@@ -226,16 +245,18 @@ export class NoteDudeService {
     await this.#audioNoteGate();
     const noteId = await this.#repository.allocateId();
 
-    let source: StoredAudioSource;
+    let source: AudioNoteSource;
     try {
-      source = await this.#storage.saveOriginal({
+      const stored = await this.#storage.saveOriginal({
         userId: this.#userId,
         noteId,
+        attachmentId,
+        name,
         bytes: audio.bytes,
         mimeType: audio.mimeType,
         filename: audio.filename,
-        extension: audio.extension,
       });
+      source = { ...stored, reference };
     } catch {
       throw new AudioNoteProcessingError(noteId, "storage");
     }
@@ -315,6 +336,7 @@ export class NoteDudeService {
       noteId,
       status: "ready",
       sourceUri: source.uri,
+      audioReference: source.reference,
       transcript,
       summary: generatedSummary === "" ? null : generatedSummary,
       tags: finalTags,
@@ -336,6 +358,7 @@ export class NoteDudeService {
       noteId: created.id,
       status: "ready",
       sourceUri: null,
+      audioReference: null,
       transcript: text,
       summary: null,
       tags: created.tags,
@@ -563,7 +586,7 @@ export class NoteDudeService {
 
   async #recordFailure(
     noteId: string,
-    source: StoredAudioSource,
+    source: AudioNoteSource,
     tags: string[],
     stage: Exclude<AudioNoteFailureStage, "storage">,
   ): Promise<void> {

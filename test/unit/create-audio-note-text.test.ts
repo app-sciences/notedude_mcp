@@ -51,6 +51,7 @@ describe("create_audio_note with text (free on-device transcripts)", () => {
       noteId: "note-123",
       status: "ready",
       sourceUri: null,
+      audioReference: null,
       transcript: "Call Sam about the contract",
       summary: null,
       tags: ["#work"],
@@ -90,9 +91,12 @@ describe("create_audio_note with text (free on-device transcripts)", () => {
       tags: ["#tasks-today"],
     });
     expect(created.sourceUri).toMatch(/^gs:\/\//);
+    const reference = `[Recording.mp3](attach:${storage.saved[0]!.attachmentId})`;
+    expect(created.audioReference).toBe(reference);
     expect(repository.processingWrites[0]).toMatchObject({
       noteId: "note-123",
       tags: ["#tasks-today"],
+      source: { reference },
     });
     expect(repository.completions[0]).toMatchObject({
       noteId: "note-123",
@@ -181,5 +185,21 @@ describe("create_audio_note with text (free on-device transcripts)", () => {
       service.createAudioNote({ transcript: "a".repeat(100_001) }),
     ).rejects.toThrow(/100000/);
     expect(repository.textWrites).toEqual([]);
+  });
+
+  it("counts the recording's link toward the limit, before anything is stored", async () => {
+    const { service, repository, storage } = fixture();
+    // Fits on its own, but not with "\n\n[Recording.mp3](attach:<16 chars>)" after it.
+    const text = "a".repeat(100_000 - 20);
+
+    await expect(
+      service.createAudioNote({
+        audioBase64: audio.toString("base64"),
+        mimeType: "audio/mpeg",
+        transcript: text,
+      }),
+    ).rejects.toThrow(/100000/);
+    expect(storage.saved).toEqual([]);
+    expect(repository.processingWrites).toEqual([]);
   });
 });

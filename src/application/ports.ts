@@ -3,20 +3,34 @@ import type { NoteRecord } from "../domain/note.js";
 export interface StoredAudioSource {
   uri: string;
   path: string;
+  /** The attachment id the note's link names: the object is `users/{uid}/attachments/{id}`. */
+  attachmentId: string;
   mimeType: string;
   filename: string;
   byteLength: number;
   sha256: string;
 }
 
+/** A stored recording and the note's link to it, `[Recording.<ext>](attach:<id>)` (#67). */
+export interface AudioNoteSource extends StoredAudioSource {
+  reference: string;
+}
+
+/**
+ * Where an audio note's recording goes: with the attachments, so the web app opens it like any
+ * attached file and its Storage rules let only the owner read it (#67).
+ */
 export interface AudioSourceStore {
   saveOriginal(input: {
     userId: string;
     noteId: string;
+    attachmentId: string;
+    /** The name the note's link shows, also stored as the object's `name`. */
+    name: string;
     bytes: Buffer;
     mimeType: string;
+    /** The file name the client sent, kept as `originalFilename`. */
     filename: string;
-    extension: string;
   }): Promise<StoredAudioSource>;
 }
 
@@ -67,7 +81,7 @@ export interface AiProcessor {
 
 export interface CreateProcessingAudioNote {
   noteId: string;
-  source: StoredAudioSource;
+  source: AudioNoteSource;
   tags: string[];
   createdAt: number;
 }
@@ -81,7 +95,7 @@ export interface CreateTextNote {
 
 export interface CompleteAudioNote {
   noteId: string;
-  source: StoredAudioSource;
+  source: AudioNoteSource;
   tags: string[];
   transcript: string;
   summary: string;
@@ -97,7 +111,7 @@ export type AudioNoteFailureStage =
 
 export interface FailAudioNote {
   noteId: string;
-  source: StoredAudioSource;
+  source: AudioNoteSource;
   tags: string[];
   stage: Exclude<AudioNoteFailureStage, "storage">;
   message: string;
