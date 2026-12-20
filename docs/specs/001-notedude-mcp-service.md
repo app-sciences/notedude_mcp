@@ -219,6 +219,29 @@ pagination/indexed tag materialization is deferred until collection size require
 - Logs include stage, note id, duration, and sanitized errors; they never include audio,
   transcript, bearer tokens, or API keys.
 
+## Deployment environments (#55)
+
+- Two GitHub environments, each bound to one Firebase project that hosts this service **and**
+  the NoteDude web app, and serves its own Auth, Firestore and Storage:
+  `dev` (every merge to `main`) and `production` (only through "Release to production", for a
+  commit that has already deployed to `dev`). The project ids live in each environment's
+  variables, not in this repository's code.
+- CI never holds a service account key. It signs in with Workload Identity Federation: GitHub's
+  short-lived OIDC token is exchanged for a deploy-only service account
+  (`github-deploy@<project>.iam.gserviceaccount.com`).
+- Google trusts a token only when its numeric `repository_owner_id` and `repository_id` name an
+  allowed repository (names can be re-registered by someone else; ids cannot), it runs in the
+  project's GitHub environment, and its ref is `refs/heads/main`. The `dev` project also accepts
+  the web app's `preview` environment from any ref, for pull request preview channels.
+- The deploy account holds only the roles a deploy of this service and the web app uses:
+  Cloud Functions Admin, Service Account User, Artifact Registry Writer, Cloud Build Editor,
+  Cloud Scheduler Admin (the attachment sweep's schedule), Secret Manager Viewer (the CLI reads
+  the bound secret's latest version), Service Usage Consumer (the CLI checks APIs on every
+  deploy), Firebase Hosting Admin, Firebase Rules Admin, Cloud Datastore Index Admin and Cloud
+  Storage for Firebase Viewer (the web app's rules and indexes).
+- `ops/setup-gcp-deploy.sh` creates the account, its roles and the trust, and is safe to re-run.
+  A deploy with missing configuration fails and lists what is missing; it never skips quietly.
+
 ## Test contract
 
 Unit tests cover input decoding, MIME and tag validation, exact tag matching, title derivation,
