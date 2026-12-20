@@ -240,6 +240,8 @@ pagination/indexed tag materialization is deferred until collection size require
   deploy), Firebase Hosting Admin, Firebase Rules Admin, Cloud Datastore Index Admin and Cloud
   Storage for Firebase Viewer (the web app's rules and indexes).
 - `ops/setup-gcp-deploy.sh` creates the account, its roles and the trust, and is safe to re-run.
+  A newly created account takes a moment to become visible to IAM, so the script retries each
+  refused grant for about a minute before it reports the grant as refused.
   A deploy with missing configuration fails and lists what is missing; it never skips quietly.
 
 ## Test contract
