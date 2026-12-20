@@ -237,10 +237,11 @@ pagination/indexed tag materialization is deferred until collection size require
   project's GitHub environment, and its ref is `refs/heads/main`. The `dev` project also accepts
   the web app's `preview` environment from any ref, for pull request preview channels.
 - `production` also requires that the releasing account started the run: the token's numeric
-  `actor_id` must be `20212` (appsciences). GitHub allows a required reviewer on a private
-  repository only on GitHub Enterprise, so starting "Release to production" is the approval, and
-  Google refuses a release that any other account or GitHub App starts (#62). This covers the web
-  app's releases too, since both repositories share the production provider.
+  `actor_id` must be `20212` (appsciences). Google then refuses a release that any other account
+  or GitHub App starts, whatever the GitHub environment settings say (#62). The `production`
+  environment also names that account as its required reviewer where GitHub allows one (on the
+  Free plan, only in public repositories). This covers the web app's releases too, since both
+  repositories share the production provider.
 - The deploy account holds only the roles a deploy of this service and the web app uses:
   Cloud Functions Admin, Service Account User, Artifact Registry Writer, Cloud Build Editor,
   Cloud Scheduler Admin (the attachment sweep's schedule), Secret Manager Viewer (the CLI reads

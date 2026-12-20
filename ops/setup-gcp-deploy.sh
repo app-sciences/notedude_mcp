@@ -30,9 +30,9 @@ shift 2
 # repository, add it here (its id: gh api repos/app-sciences/<repo> --jq .id).
 OWNER="app-sciences"
 OWNER_ID="209941456"
-# Production accepts only runs this account started (appsciences, by numeric id): GitHub offers
-# required reviewers on a private repository only on GitHub Enterprise, so starting "Release to
-# production" is the approval, and Google refuses a release anyone else starts (#62).
+# Production accepts only runs this account started (appsciences, by numeric id), so Google
+# refuses a release any other account or GitHub App starts, whatever GitHub's environment
+# settings say (#62).
 RELEASER_ID="20212"
 repo_id() {
   case "$1" in

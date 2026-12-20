@@ -4,9 +4,8 @@
 #   gh workflow run release.yml -f bump=minor
 # To roll back, or to deploy an older release again, pass redeploy=<tag>.
 #
-# Starting this workflow is the approval: Google accepts a production run only when the releasing
-# account started it (ops/setup-gcp-deploy.sh, #62), because GitHub offers required reviewers on
-# a private repository only on GitHub Enterprise.
+# The `production` environment's required reviewer approves the deploy, and Google accepts a
+# production run only when the releasing account started it (ops/setup-gcp-deploy.sh, #62).
 name: Release to production
 
 on:

@@ -143,8 +143,8 @@ describe("ops/setup-gcp-deploy.sh", () => {
     expect(provider).not.toContain("preview");
   });
 
-  // GitHub refuses required reviewers on this private repository on the Free plan, so who
-  // starts the release is the approval, and Google checks it by numeric account id (#62).
+  // Google, not only GitHub's environment settings, decides who may release: production trusts
+  // only runs the releasing account started, checked by numeric account id (#62).
   it("trusts production only from runs the releasing account started", () => {
     const { code, calls } = run([
       "notedude-mcp",
