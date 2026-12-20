@@ -120,8 +120,9 @@ For local emulation copy `.env.example` to `.env.local` and `.secret.local.examp
 | `client-david-website-agent` | Host project: runs this service (Cloud Functions, Hosting, secrets, billing).                                                                                                         |
 | `notedude2`                  | Data project: the users, notes and attachments this service serves, and the production NoteDude web app. See [Serving data from another project](#serving-data-from-another-project). |
 
-Neither repository has a separate dev or staging Firebase project. Locally, use the emulators
-(see "Local validation").
+The target setup is a dev project and a production project, each hosting the web app and this
+service (see "Deploying: dev, then release to production"). Locally, use the emulators (see
+"Local validation").
 
 ## Firebase configuration and deployment
 
@@ -163,7 +164,7 @@ Neither repository has a separate dev or staging Firebase project. Locally, use 
 6. Confirm Firestore security rules deny client access to `oauthClients`, `oauthGrants`,
    `oauthCodes`, `oauthTokens`, `rateLimits` and `users/{uid}/audioNotes`. NoteDude's existing
    rules do (they allow only `users/{uid}/notes`). This repository ships no rules file on purpose.
-7. Deploy from an up-to-date `main` only. A checkout cut from a stale branch ships old code
+7. For the first deploy of a project, or an emergency, deploy from an up-to-date `main` only. A checkout cut from a stale branch ships old code
    over newer fixes (this reintroduced a broken sign-in page once, see #23):
 
    ```sh
@@ -179,39 +180,69 @@ Neither repository has a separate dev or staging Firebase project. Locally, use 
    npm run smoke -- https://<site-id>.web.app
    ```
 
-### Automatic deployment
+### Deploying: dev, then release to production
 
-`.github/workflows/deploy.yml` deploys `functions:notedude-mcp` and `hosting:mcp` on every push to
-`main` (after the same checks as CI run on the PR) and then smoke-tests the discovery and
-`/mcp` endpoints. It skips with a warning until configured. Create a GitHub environment named
-`firebase`, then set:
+Two Firebase projects, each hosting the web app and this service, with no stored keys:
 
-| Kind     | Name                       | Value                                             |
-| -------- | -------------------------- | ------------------------------------------------- |
-| Secret   | `FIREBASE_SERVICE_ACCOUNT` | JSON key of a deploy-only service account (below) |
-| Variable | `FIREBASE_PROJECT_ID`      | The Firebase project id                           |
-| Variable | `FIREBASE_HOSTING_SITE`    | The dedicated Hosting site id                     |
-| Variable | `PUBLIC_BASE_URL`          | `https://<site-id>.web.app` (or custom domain)    |
-| Variable | `AUTH_WEB_API_KEY`         | The project's web API key                         |
-| Variable | `AUTH_DOMAIN`              | `<project-id>.firebaseapp.com`                    |
-| Variable | `OPENAI_SUMMARY_MODEL`     | Enabled OpenAI text model                         |
-| Variable | `NOTEDUDE_DATA_PROJECT_ID` | Optional: project whose data is served (below)    |
-| Variable | `NOTEDUDE_STORAGE_BUCKET`  | Optional: that project's Storage bucket           |
+- **Merge to `main`** deploys to **dev** (`.github/workflows/deploy.yml`) and smoke-tests it.
+- **Production** changes only when someone runs **Actions > Release to production**
+  (`.github/workflows/release.yml`). It deploys a commit that already succeeded on dev, smoke-tests
+  production, then tags it (`vX.Y.Z`, chosen with the `bump` input) and creates a GitHub Release
+  with generated notes. The tag is created only after production succeeded.
+- **Roll back** by re-running it with `redeploy=<tag>`: it redeploys that tag and creates no new tag.
 
-The service account needs the roles Cloud Functions Admin, Firebase Hosting Admin, Service
-Account User, Artifact Registry Writer and Cloud Build Editor, and no more. Protect the
-`firebase` environment (required reviewers or a `main`-only branch rule) so only reviewed code
-reaches it. Prefer Workload Identity Federation over a long-lived key when you can. The
-`OPENAI_API_KEY` secret stays in Firebase Secret Manager and is not touched by CI.
+```sh
+gh workflow run release.yml -f bump=minor
+gh workflow run release.yml -f redeploy=v1.2.0
+```
+
+Authentication uses Workload Identity Federation: GitHub proves its identity to Google for each
+run, so there is no service account key to leak or rotate. The trust is limited to this
+repository and to the matching GitHub environment (`dev` or `production`).
+
+One-time setup per project (run as an owner of that Firebase project; dev and production can be
+different Google accounts):
+
+1. Create the Hosting site for this service and the secret, and do the first deployment by hand
+   (steps 1 to 8 above). That first deploy enables the needed APIs, which CI cannot do.
+2. Create the deploy identity and trust:
+
+   ```sh
+   ops/setup-gcp-deploy.sh <project-id> dev <owner>/<repo>
+   ops/setup-gcp-deploy.sh <project-id> production <owner>/<repo>
+   ```
+
+   List every repository allowed to deploy (this one and the web app) as extra arguments. The
+   script prints the variable values and the `gh variable set` commands for step 3.
+
+3. In GitHub, create environments `dev` and `production`, and set these variables on each:
+
+   | Variable                     | Value                                                               |
+   | ---------------------------- | ------------------------------------------------------------------- |
+   | `FIREBASE_PROJECT_ID`        | The Firebase project id                                             |
+   | `FIREBASE_HOSTING_SITE`      | This service's Hosting site id                                      |
+   | `GCP_WIF_PROVIDER`           | Printed by the setup script                                         |
+   | `AUTH_WEB_API_KEY`           | The project's web API key                                           |
+   | `OPENAI_SUMMARY_MODEL`       | Enabled OpenAI text model (may be a repository-level variable)      |
+   | `PUBLIC_BASE_URL`            | Optional, default `https://<site>.web.app`; set for a custom domain |
+   | `AUTH_DOMAIN`                | Optional, default `<project-id>.firebaseapp.com`                    |
+   | `OPENAI_TRANSCRIPTION_MODEL` | Optional, default `gpt-transcribe`                                  |
+   | `NOTEDUDE_DATA_PROJECT_ID`   | Optional: project whose data is served (below)                      |
+   | `NOTEDUDE_STORAGE_BUCKET`    | Optional: that project's Storage bucket                             |
+
+   A missing required variable fails the run with the list of what is missing.
+
+4. Add required reviewers to the `production` environment so a release waits for approval.
+5. Delete the old `firebase` environment and the `FIREBASE_SERVICE_ACCOUNT` secret. The
+   `OPENAI_API_KEY` secret stays in Firebase Secret Manager and CI never touches it.
+
+This workflow set was written without being run end to end; expect to fix small things on the
+first dev deploy. If tag creation is later restricted by a ruleset, allow the `github-actions` bot.
 
 After the first deployment, check that per-address limits see the caller's address (the
 `TRUST_PROXY_HOPS` constant in `src/firebase.ts`), and that
 `https://<site-id>.web.app/.well-known/oauth-protected-resource` returns the expected metadata.
-
-This repository intentionally does not provide a `.firebaserc`: the testing and production
-project aliases must be supplied by the deployment owner. Deploy the reviewed commit to the
-testing project, record the exact commit and evidence on the pull request using the QA
-template, and obtain separate QA and production approvals before release.
+Record the exact commit and QA evidence on the pull request using the QA template.
 
 ### Serving data from another project
 

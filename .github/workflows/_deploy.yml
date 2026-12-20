@@ -1,0 +1,95 @@
+# The one deploy job, used by both environments (see deploy.yml and release.yml).
+# It signs in to Google with a short-lived GitHub token, so no key is stored anywhere.
+name: Deploy (shared)
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub environment to deploy to, dev or production
+        required: true
+        type: string
+      ref:
+        description: Commit to deploy
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ${{ inputs.environment }}
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    env:
+      FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+      FIREBASE_HOSTING_SITE: ${{ vars.FIREBASE_HOSTING_SITE }}
+      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+      AUTH_WEB_API_KEY: ${{ vars.AUTH_WEB_API_KEY }}
+      OPENAI_SUMMARY_MODEL: ${{ vars.OPENAI_SUMMARY_MODEL }}
+    steps:
+      # Fail loudly. A deploy that quietly skips itself and shows green hides a missing setup.
+      - name: Check this environment is configured
+        run: |
+          missing=""
+          for name in FIREBASE_PROJECT_ID FIREBASE_HOSTING_SITE GCP_WIF_PROVIDER AUTH_WEB_API_KEY OPENAI_SUMMARY_MODEL; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::The '${{ inputs.environment }}' environment is missing these variables:${missing}. See 'Deploying' in the README."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: github-deploy@${{ vars.FIREBASE_PROJECT_ID }}.iam.gserviceaccount.com
+
+      # Most values follow from the project and site names, so only set the optional variables
+      # (custom domain, another data project) when they differ.
+      - name: Write function parameters
+        env:
+          OPT_PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
+          OPT_AUTH_DOMAIN: ${{ vars.AUTH_DOMAIN }}
+          OPENAI_TRANSCRIPTION_MODEL: ${{ vars.OPENAI_TRANSCRIPTION_MODEL }}
+          NOTEDUDE_DATA_PROJECT_ID: ${{ vars.NOTEDUDE_DATA_PROJECT_ID }}
+          NOTEDUDE_STORAGE_BUCKET: ${{ vars.NOTEDUDE_STORAGE_BUCKET }}
+        run: |
+          PUBLIC_BASE_URL="${OPT_PUBLIC_BASE_URL:-https://${FIREBASE_HOSTING_SITE}.web.app}"
+          AUTH_DOMAIN="${OPT_AUTH_DOMAIN:-${FIREBASE_PROJECT_ID}.firebaseapp.com}"
+          echo "PUBLIC_BASE_URL=$PUBLIC_BASE_URL" >> "$GITHUB_ENV"
+          {
+            echo "PUBLIC_BASE_URL=$PUBLIC_BASE_URL"
+            echo "AUTH_WEB_API_KEY=$AUTH_WEB_API_KEY"
+            echo "AUTH_DOMAIN=$AUTH_DOMAIN"
+            echo "OPENAI_TRANSCRIPTION_MODEL=${OPENAI_TRANSCRIPTION_MODEL:-gpt-transcribe}"
+            echo "OPENAI_SUMMARY_MODEL=$OPENAI_SUMMARY_MODEL"
+            echo "NOTEDUDE_DATA_PROJECT_ID=$NOTEDUDE_DATA_PROJECT_ID"
+            echo "NOTEDUDE_STORAGE_BUCKET=$NOTEDUDE_STORAGE_BUCKET"
+          } > ".env.$FIREBASE_PROJECT_ID"
+
+      - name: Deploy functions and hosting
+        run: |
+          npx firebase-tools target:apply hosting mcp "$FIREBASE_HOSTING_SITE" --project "$FIREBASE_PROJECT_ID"
+          npx firebase-tools deploy --only functions:notedude-mcp,hosting:mcp --project "$FIREBASE_PROJECT_ID" --non-interactive
+
+      # Checks the live deployment: discovery, the /mcp challenge, and a sign-in page CSP
+      # that lets the Firebase Auth popup load (#19, #23).
+      - name: Smoke test
+        run: npm run smoke -- "$PUBLIC_BASE_URL"
