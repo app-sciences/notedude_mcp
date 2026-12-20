@@ -104,11 +104,22 @@ if ! gcloud iam service-accounts describe "$SA" --project "$PROJECT" >/dev/null 
     --display-name "GitHub Actions deploy" --project "$PROJECT"
 fi
 
+# IAM can refuse a grant to an account created a moment ago, until the account has propagated.
+# Retry a refused grant for about a minute before treating it as refused.
+retry() {
+  local attempt
+  for attempt in 1 2 3 4 5 6; do
+    if "$@"; then return 0; fi
+    [ "$attempt" -lt 6 ] && sleep "${RETRY_WAIT:-10}"
+  done
+  return 1
+}
+
 # Grant every role before giving up on any, so one refused role does not leave the rest of the
 # setup undone. The refused ones are listed at the end.
 refused=()
 for role in "${ROLES[@]}"; do
-  if ! gcloud projects add-iam-policy-binding "$PROJECT" \
+  if ! retry gcloud projects add-iam-policy-binding "$PROJECT" \
     --member "serviceAccount:${SA}" --role "$role" --condition=None --quiet >/dev/null; then
     refused+=("$role")
   fi
@@ -139,8 +150,8 @@ gcloud iam workload-identity-pools providers "$verb" "$PROVIDER" \
   --attribute-condition "$CONDITION"
 
 for id in "${IDS[@]}"; do
-  gcloud iam service-accounts add-iam-policy-binding "$SA" --project "$PROJECT" \
-    --role roles/iam.workloadIdentityUser --quiet >/dev/null \
+  retry gcloud iam service-accounts add-iam-policy-binding "$SA" --project "$PROJECT" \
+    --role roles/iam.workloadIdentityUser --quiet \
     --member "principalSet://iam.googleapis.com/projects/${NUMBER}/locations/global/workloadIdentityPools/${POOL}/attribute.repository_id/${id}"
 done
 
