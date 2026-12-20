@@ -229,6 +229,9 @@ pagination/indexed tag materialization is deferred until collection size require
 - CI never holds a service account key. It signs in with Workload Identity Federation: GitHub's
   short-lived OIDC token is exchanged for a deploy-only service account
   (`github-deploy@<project>.iam.gserviceaccount.com`).
+- The sign-in step leaves a short-lived credentials file (`gha-creds-*.json`) in the checkout for
+  the rest of the job. Git and the format check ignore it, and the functions upload leaves it
+  out, so it is never checked as source or deployed with the function (#60).
 - Google trusts a token only when its numeric `repository_owner_id` and `repository_id` name an
   allowed repository (names can be re-registered by someone else; ids cannot), it runs in the
   project's GitHub environment, and its ref is `refs/heads/main`. The `dev` project also accepts
