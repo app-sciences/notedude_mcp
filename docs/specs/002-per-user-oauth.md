@@ -1,6 +1,6 @@
 # Per-user OAuth for the NoteDude MCP service
 
-Status: Implemented (pending security review sign-off)
+Status: Implemented. Launch gate: the security review sign-off (see **Acceptance criteria**) must be recorded before launch.
 
 Issue: [#7](https://github.com/appsciences/notedude_mcp/issues/7)
 (related: appsciences/notedude2#32, appsciences/notedude2#201)
@@ -46,7 +46,7 @@ from a `Host` header.
 - `GET /.well-known/oauth-authorization-server` (RFC 8414): `issuer` is `<base>`; advertises
   `authorization_endpoint`, `token_endpoint`, `registration_endpoint`, `revocation_endpoint`,
   `response_types_supported: ["code"]`, `grant_types_supported: ["authorization_code",
-"refresh_token"]`, `code_challenge_methods_supported: ["S256"]` and
+"refresh_token", "urn:ietf:params:oauth:grant-type:token-exchange"]`, `code_challenge_methods_supported: ["S256"]` and
   `token_endpoint_auth_methods_supported: ["none"]`.
 
 ### `POST /oauth/register` (RFC 7591)
@@ -96,6 +96,13 @@ Called by the sign-in page with the Firebase ID token and the original authorize
   code revokes every token issued from it.**
 - `refresh_token`: rotates. The old refresh token is invalidated and a new pair is issued.
   **Presenting an already-rotated refresh token revokes the whole grant** (reuse detection).
+- `urn:ietf:params:oauth:grant-type:token-exchange` (RFC 8693), used by first-party mobile clients
+  that already hold a Firebase sign-in: requires `client_id` (a registered client),
+  `subject_token` (a Firebase ID token) and `subject_token_type` =
+  `urn:ietf:params:oauth:token-type:id_token`. The ID token is verified with the Admin SDK; an
+  unverifiable token is `invalid_grant`, an unknown client `invalid_client`. Success creates a new
+  grant for the token's uid and returns the same access/refresh pair as the other grants, plus
+  `issued_token_type: urn:ietf:params:oauth:token-type:access_token`.
 - Access tokens last 1 hour. Refresh tokens last 30 days. Both are 256-bit random values and are
   stored only as SHA-256 hashes.
 - Errors follow RFC 6749 (`invalid_request`, `invalid_client`, `invalid_grant`,
@@ -218,6 +225,7 @@ Written before implementation:
 - Authorization codes: single use, expire, bound to client and redirect URI; replay revokes
   the grant.
 - Refresh rotation and reuse detection.
+- Token exchange: a valid Firebase ID token yields a grant for its uid; a wrong `subject_token_type`, an unverifiable token or an unknown client is refused.
 - Tokens are stored hashed. No test or log output contains a raw token.
 - Bearer verification: missing, unknown, expired and revoked tokens return 401 with the
   `resource_metadata` challenge before any server is constructed.
