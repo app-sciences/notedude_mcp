@@ -1,4 +1,6 @@
-name: Deploy
+# Every merge to main lands on the dev project. Production only ever changes through
+# release.yml, so nothing reaches real users until someone cuts a release.
+name: Deploy to dev
 
 on:
   push:
@@ -7,71 +9,11 @@ on:
 
 permissions:
   contents: read
-
-concurrency:
-  group: deploy
-  cancel-in-progress: false
+  id-token: write
 
 jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    environment: firebase
-    env:
-      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-      FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
-      FIREBASE_HOSTING_SITE: ${{ vars.FIREBASE_HOSTING_SITE }}
-    steps:
-      - name: Check deployment is configured
-        id: config
-        run: |
-          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ] || [ -z "$FIREBASE_PROJECT_ID" ] || [ -z "$FIREBASE_HOSTING_SITE" ]; then
-            echo "::warning::Skipping deploy: set secret FIREBASE_SERVICE_ACCOUNT and variables FIREBASE_PROJECT_ID, FIREBASE_HOSTING_SITE (see README)."
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: actions/checkout@v7
-        if: steps.config.outputs.configured == 'true'
-      - uses: actions/setup-node@v7
-        if: steps.config.outputs.configured == 'true'
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-        if: steps.config.outputs.configured == 'true'
-      - name: Write function parameters
-        if: steps.config.outputs.configured == 'true'
-        env:
-          PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
-          AUTH_WEB_API_KEY: ${{ vars.AUTH_WEB_API_KEY }}
-          AUTH_DOMAIN: ${{ vars.AUTH_DOMAIN }}
-          OPENAI_TRANSCRIPTION_MODEL: ${{ vars.OPENAI_TRANSCRIPTION_MODEL }}
-          OPENAI_SUMMARY_MODEL: ${{ vars.OPENAI_SUMMARY_MODEL }}
-          NOTEDUDE_DATA_PROJECT_ID: ${{ vars.NOTEDUDE_DATA_PROJECT_ID }}
-          NOTEDUDE_STORAGE_BUCKET: ${{ vars.NOTEDUDE_STORAGE_BUCKET }}
-        run: |
-          {
-            echo "PUBLIC_BASE_URL=$PUBLIC_BASE_URL"
-            echo "AUTH_WEB_API_KEY=$AUTH_WEB_API_KEY"
-            echo "AUTH_DOMAIN=$AUTH_DOMAIN"
-            echo "OPENAI_TRANSCRIPTION_MODEL=${OPENAI_TRANSCRIPTION_MODEL:-gpt-transcribe}"
-            echo "OPENAI_SUMMARY_MODEL=$OPENAI_SUMMARY_MODEL"
-            echo "NOTEDUDE_DATA_PROJECT_ID=$NOTEDUDE_DATA_PROJECT_ID"
-            echo "NOTEDUDE_STORAGE_BUCKET=$NOTEDUDE_STORAGE_BUCKET"
-          } > ".env.$FIREBASE_PROJECT_ID"
-      - name: Deploy functions and hosting
-        if: steps.config.outputs.configured == 'true'
-        run: |
-          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/sa.json"
-          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
-          trap 'rm -f "$RUNNER_TEMP/sa.json"' EXIT
-          npx firebase-tools target:apply hosting mcp "$FIREBASE_HOSTING_SITE" --project "$FIREBASE_PROJECT_ID"
-          npx firebase-tools deploy --only functions:notedude-mcp,hosting:mcp --project "$FIREBASE_PROJECT_ID" --non-interactive
-      - name: Smoke test
-        if: steps.config.outputs.configured == 'true'
-        env:
-          PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
-        # Checks the live deployment: discovery, the /mcp challenge, and a sign-in page CSP
-        # that lets the Firebase Auth popup load (#19, #23).
-        run: npm run smoke -- "$PUBLIC_BASE_URL"
+  dev:
+    uses: ./.github/workflows/_deploy.yml
+    with:
+      environment: dev
+      ref: ${{ github.sha }}

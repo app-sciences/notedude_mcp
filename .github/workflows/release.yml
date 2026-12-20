@@ -1,0 +1,111 @@
+# Cuts a release: deploys a commit that is already running on dev to production, then tags it.
+#
+# Run it from Actions > "Release to production" > Run workflow (on main), or:
+#   gh workflow run release.yml -f bump=minor
+# To roll back, or to deploy an older release again, pass redeploy=<tag>.
+#
+# The `production` environment can require a named reviewer: add one in Settings > Environments
+# and the deploy job waits for that person to approve before anything goes live.
+name: Release to production
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Kind of release (ignored when redeploying a tag)
+        type: choice
+        options: [patch, minor, major]
+        default: minor
+      redeploy:
+        description: "Roll back: an existing tag to deploy again, for example v1.2.0. Leave empty to release what is on main."
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  deployments: read
+  id-token: write
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUMP: ${{ inputs.bump }}
+          REDEPLOY: ${{ inputs.redeploy }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Run this workflow on the main branch."
+            exit 1
+          fi
+
+          # Rolling back: deploy the commit an existing tag points at. No new tag, and no dev
+          # check, because that commit was already released.
+          if [ -n "$REDEPLOY" ]; then
+            if ! sha="$(git rev-parse --verify --quiet "refs/tags/${REDEPLOY}^{commit}")"; then
+              echo "::error::There is no tag named ${REDEPLOY}."
+              exit 1
+            fi
+            echo "sha=$sha" >> "$GITHUB_OUTPUT"
+            echo "version=" >> "$GITHUB_OUTPUT"
+            echo "Redeploying ${REDEPLOY} (${sha})." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          sha="$GITHUB_SHA"
+
+          # Only a commit that dev has already deployed successfully can be released.
+          dev_ok=false
+          dev_deployments="$(gh api "repos/${GITHUB_REPOSITORY}/deployments?sha=${sha}&environment=dev" --jq '.[].id')"
+          for id in $dev_deployments; do
+            state="$(gh api "repos/${GITHUB_REPOSITORY}/deployments/${id}/statuses" --jq '.[0].state // empty')"
+            if [ "$state" = "success" ]; then dev_ok=true; fi
+          done
+          if [ "$dev_ok" != true ]; then
+            echo "::error::Commit ${sha} has not been deployed to dev successfully. Wait for the 'Deploy to dev' run on main to finish, then release."
+            exit 1
+          fi
+
+          last="$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1 || true)"
+          if [ -n "$last" ] && [ "$(git rev-list -n 1 "$last")" = "$sha" ]; then
+            echo "::error::Nothing new to release: ${last} is already this commit."
+            exit 1
+          fi
+
+          version="$(git tag --list | bash ops/next-version.sh "$BUMP")"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Releasing ${version} (${sha}), the commit that is running on dev." >> "$GITHUB_STEP_SUMMARY"
+
+  production:
+    needs: plan
+    uses: ./.github/workflows/_deploy.yml
+    with:
+      environment: production
+      ref: ${{ needs.plan.outputs.sha }}
+
+  # Tag only after production is up, so a failed deploy never uses up a version number.
+  tag:
+    needs: [plan, production]
+    if: needs.plan.outputs.version != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$SHA" \
+            --title "$VERSION" --generate-notes
