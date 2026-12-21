@@ -276,6 +276,14 @@ project:
 - Use the data project's web API key and auth domain for `AUTH_WEB_API_KEY` and `AUTH_DOMAIN`.
 - Create the `purgeAt` TTL policies (step 5 above) in the data project.
 
+### Topics worker (not deployed yet)
+
+`src/topics-functions.ts` holds the background worker that builds Topics pages with Gemini on
+Vertex AI. It is not exported from `src/firebase.ts`, so deploys don't include it, and
+`TOPICS_ENABLED` defaults to `false`. Turning it on needs the web app's rules, three APIs, two
+roles and Vertex AI caching turned off first; see
+[`docs/specs/004-topics-worker.md`](docs/specs/004-topics-worker.md#turning-it-on).
+
 ## AI API contract
 
 The production adapter follows OpenAI's official JavaScript patterns for
