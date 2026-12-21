@@ -4,13 +4,18 @@ Status: Implemented
 
 Issue: [#1](https://github.com/appsciences/notedude_mcp/issues/1)
 
-Last updated: 2026-08-26
+Last updated: 2026-12-20
+
+Launch: ships at launch. Authentication and tenancy are specified in
+[002-per-user-oauth.md](002-per-user-oauth.md); the data project in
+[003-cross-project-data.md](003-cross-project-data.md).
 
 ## Overview
 
-This repository provides a remotely hosted Model Context Protocol (MCP) service for a
-single configured NoteDude account. The service creates audio notes, lists notes, lists
-notes by exact tag, and lists the NoteDude "today" task queue. It runs as a second-generation
+This repository provides a remotely hosted Model Context Protocol (MCP) service for NoteDude.
+Every request acts as the signed-in NoteDude user (see 002). The service creates, reads, updates
+and archives text notes, attaches files, creates audio notes, lists notes, lists notes by exact
+tag, and lists the NoteDude "today" task queue: nine tools in all. It runs as a second-generation
 Firebase HTTPS Function and uses the stateless Streamable HTTP MCP transport.
 
 The original audio object is the source of truth. A transcript and summary are derived data:
@@ -40,22 +45,23 @@ excluded from normal list and task results unless a tool explicitly offers and r
 
 ## MCP endpoint and security
 
-> Superseded by [002-per-user-oauth.md](002-per-user-oauth.md). The shared `MCP_AUTH_TOKEN` and
-> the fixed `NOTEDUDE_USER_UID` described below no longer exist.
+Specified in [002-per-user-oauth.md](002-per-user-oauth.md): per-user OAuth, the uid comes only
+from a verified credential, never from tool arguments or deployment configuration. The OpenAI API
+key is bound as the `OPENAI_API_KEY` Firebase secret and is never accepted in tool arguments or
+written to logs or Firestore.
 
-- Firebase export: `notedudeMcp`.
-- Transport: stateless Streamable HTTP, with one MCP server and transport per request.
-- Supported endpoint methods are delegated to the MCP transport after authentication.
-- Every request must carry `Authorization: Bearer <token>` matching the `MCP_AUTH_TOKEN`
-  Firebase secret. Missing or invalid credentials return HTTP 401 before MCP processing.
-- The service account uses Firebase Admin SDK access. The configured account id comes from
-  the required `NOTEDUDE_USER_UID` Firebase string parameter; callers cannot select another
-  user id.
-- The OpenAI API key is bound as the `OPENAI_API_KEY` Firebase secret. It is never accepted
-  in MCP tool arguments or written to logs or Firestore.
+## Plans at launch
 
-Authentication identifies access to this single-account service. Per-user OAuth is outside
-this version and must be specified separately before the endpoint can become multi-tenant.
+At launch every NoteDude feature is free (notedude2 `spec.md`, **The entitlement gate**;
+billing is post-launch, notedude2#173). The plan is `users/{uid}.plan`, read with the Admin SDK;
+only the exact string `paid` is the paid plan, and a missing document, any other value, or a read
+failure is the free plan (fail closed). Clients cannot set their own plan.
+
+| Capability                                                                | Rule at launch                                                                                |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Server transcription (`create_audio_note` with audio and no `transcript`) | Paid plan only. Post-launch (#18), so in practice unavailable at launch                       |
+| `attach_file`                                                             | Free, like attachments in the app. The current paid-plan check is removed before launch (#51) |
+| Every other tool                                                          | Free                                                                                          |
 
 ## Tools
 
@@ -180,8 +186,41 @@ immediately.
 The write is a create-only document with exactly the compatible fields (`content`, `pinned`,
 `tagPinned`, `createdAt`, `updatedAt`) and never overwrites an existing note. New notes are
 unpinned and not tag-pinned. Output is `{ note }` in the same shape the list tools return.
-Invalid or empty input is an MCP tool error and writes nothing. Edit, pin, and delete tools
-remain out of scope (#3).
+Invalid or empty input is an MCP tool error and writes nothing.
+
+### `get_note`
+
+Input `note_id`. Returns `{ note }` with the full text and `updated_at` (ISO 8601). An unknown id
+is a tool error. Clients read a note before changing it with `update_note`.
+
+### `update_note`
+
+Input `note_id`, optional `content` (the complete new text, tags included; same limits as
+`create_note`), optional `pinned`, and optional `expected_updated_at` (the `updated_at` from the
+last `get_note`).
+
+- At least one of `content` and `pinned` is required.
+- `content` is written with a field-level update of `content` and `updatedAt`; `pinned` with a
+  field-level update of `pinned` alone, so pinning does not change `updated_at` (as in the app).
+- With `expected_updated_at`, the write happens only if the note's current `updated_at` equals
+  it; otherwise nothing is written and the tool error tells the client to read the note again.
+- A note cannot be emptied or deleted here. Output is `{ note }`.
+
+### `archive_note`
+
+Input `note_id` and `archived` (default `true`). Archiving appends ` #archived` to the content
+exactly as the app's `Shift+Y` does; `archived: false` removes every `#archived` tag the way the
+app unarchives. Both are idempotent. An archived note leaves the default list results but is kept.
+Output is `{ note }`.
+
+### `attach_file`
+
+Input `file_base64`, optional `mime_type`, optional `filename`, optional `note_id`. Any file type
+up to 20 MB decoded. The object is stored at `users/{uid}/attachments/{id}` (the path the app
+uses), and the reference line the app renders (`![name](attach:id)` for images,
+`[name](attach:id)` otherwise) is appended to the note; without `note_id` a new note holding just
+the reference is created. Output: `note_id`, `attachment_id`, `reference`, `mime_type`,
+`filename`, `byte_length`.
 
 ### `list_notes`
 
@@ -229,7 +268,7 @@ completedAt?: Firestore timestamp
 ```
 
 The production repository uses a Firestore batch when updating both records. List operations
-scan the configured user's notes and derive exact tags from content so legacy notes without a
+scan the signed-in user's notes and derive exact tags from content so legacy notes without a
 `tags` field remain discoverable. This is appropriate for the existing personal-note model;
 pagination/indexed tag materialization is deferred until collection size requires it.
 
@@ -287,7 +326,7 @@ Unit tests cover input decoding, MIME and tag validation, exact tag matching, ti
 processing order, successful persistence, and every post-upload failure stage. Repository and
 storage adapters are exercised against deterministic fakes.
 
-Integration tests connect an MCP client to the registered server, enumerate and call all five
+Integration tests connect an MCP client to the registered server, enumerate and call all nine
 tools, and exercise the HTTP authentication/Streamable HTTP boundary. Production Firebase and
 OpenAI adapters are type-checked and tested with mocked SDK boundaries; credentials and live
 provider calls are not required. There is no browser UI, so Playwright is not applicable.
@@ -305,7 +344,9 @@ unit-tested against a fake server, including the CSP that a stale deploy once re
 
 ## Acceptance criteria
 
-- The five tools are discoverable and callable through MCP.
+- The nine tools are discoverable and callable through MCP.
+- `update_note` with a stale `expected_updated_at` writes nothing; pinning leaves `updated_at` unchanged.
+- `archive_note` archives and restores exactly as the app's `Shift+Y`.
 - `create_note` stores text with its tags in NoteDude's inline format using only the
   compatible fields, so the note is immediately visible to `list_notes_by_tag` and
   `list_tasks_due_today`.
