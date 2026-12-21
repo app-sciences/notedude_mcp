@@ -84,20 +84,20 @@ describe("splitSpokenTag", () => {
 describe("tagUsage", () => {
   it("counts how often each tag appears across notes, lower-cased", () => {
     const usage = tagUsage([
-      "Call Sam #Work #tasks-today",
+      "Call Sam #Work #task-today",
       "Plan #work",
       "Nothing here",
     ]);
 
     expect(usage.get("#work")).toBe(2);
-    expect(usage.get("#tasks-today")).toBe(1);
+    expect(usage.get("#task-today")).toBe(1);
     expect(usage.size).toBe(2);
   });
 });
 
 describe("resolveSpokenTag", () => {
   const usage = new Map([
-    ["#tasks-today", 5],
+    ["#task-today", 5],
     ["#work", 9],
     ["#to-do", 2],
     ["#todo", 4],
@@ -105,17 +105,42 @@ describe("resolveSpokenTag", () => {
   ]);
 
   it("reuses an existing tag whose words are all the spoken words", () => {
-    expect(resolveSpokenTag(["tasks", "today"], usage)).toEqual({
-      tag: "#tasks-today",
+    expect(resolveSpokenTag(["q3", "plans"], usage)).toEqual({
+      tag: "#q3_plans",
       existing: true,
+    });
+  });
+
+  it.each([
+    ["task", "#task"],
+    ["task backlog", "#task"],
+    ["tasks backlog", "#task"],
+    ["tasks short term", "#task"],
+    ["tasks inbox", "#task"],
+    ["task to do", "#task-todo"],
+    ["tasks todo", "#task-todo"],
+    ["task today", "#task-today"],
+    ["tasks today", "#task-today"],
+    ["tasks to day", "#task-today"],
+    ["task done", "#task-done"],
+    ["tasks done", "#task-done"],
+  ])("files %j under the task list %s", (spoken, tag) => {
+    expect(resolveSpokenTag(spoken.split(" "), new Map()).tag).toBe(tag);
+  });
+
+  it("uses a task list's current tag even when the notes only have an older one", () => {
+    expect(
+      resolveSpokenTag(["tasks", "today"], new Map([["#tasks-today", 5]])),
+    ).toEqual({ tag: "#task-today", existing: true });
+    expect(resolveSpokenTag(["tasks", "today"], new Map())).toEqual({
+      tag: "#task-today",
+      existing: false,
     });
   });
 
   it("ignores case, hyphens, underscores and spacing when matching", () => {
     expect(resolveSpokenTag(["q3", "plans"], usage).tag).toBe("#q3_plans");
-    expect(resolveSpokenTag(["tasks", "to", "day"], usage).tag).toBe(
-      "#tasks-today",
-    );
+    expect(resolveSpokenTag(["q", "3", "plans"], usage).tag).toBe("#q3_plans");
   });
 
   it("prefers the most used tag when several share a key", () => {

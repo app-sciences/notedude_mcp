@@ -79,7 +79,7 @@ describe("create_audio_note with text (free on-device transcripts)", () => {
       mimeType: "audio/mpeg",
       filename: "voice.mp3",
       transcript: "Remember the milk",
-      tags: ["tasks-today"],
+      tags: ["task-today"],
     });
 
     expect(storage.saved[0]?.bytes).toEqual(audio);
@@ -88,14 +88,14 @@ describe("create_audio_note with text (free on-device transcripts)", () => {
       status: "ready",
       transcript: "Remember the milk",
       summary: null,
-      tags: ["#tasks-today"],
+      tags: ["#task-today"],
     });
     expect(created.sourceUri).toMatch(/^gs:\/\//);
     const reference = `[Recording.mp3](attach:${storage.saved[0]!.attachmentId})`;
     expect(created.audioReference).toBe(reference);
     expect(repository.processingWrites[0]).toMatchObject({
       noteId: "note-123",
-      tags: ["#tasks-today"],
+      tags: ["#task-today"],
       source: { reference },
     });
     expect(repository.completions[0]).toMatchObject({

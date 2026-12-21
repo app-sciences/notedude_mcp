@@ -27,7 +27,7 @@ function fixture() {
   const repository = new FakeNoteRepository();
   repository.notes = [
     existing("a", "Prepare demo #work #tasks-today"),
-    existing("b", "Old thing #tasks-today #archived"),
+    existing("b", "Old thing #task-today #archived"),
     existing("c", "Ideas #side-projects"),
   ];
   const ai = new FakeAiProcessor();
@@ -44,7 +44,7 @@ function fixture() {
 }
 
 describe("spoken tags in create_audio_note", () => {
-  it("text only: reuses the existing tag the spoken words match, and removes the phrase", async () => {
+  it("text only: files the note under the task list the spoken words name, and removes the phrase", async () => {
     const { service, repository } = fixture();
 
     const created = await service.createAudioNote({
@@ -52,9 +52,9 @@ describe("spoken tags in create_audio_note", () => {
     });
 
     expect(repository.textWrites[0]?.content).toBe(
-      "Call Sam about the contract\n\n#tasks-today",
+      "Call Sam about the contract\n\n#task-today",
     );
-    expect(created.tags).toEqual(["#tasks-today"]);
+    expect(created.tags).toEqual(["#task-today"]);
     expect(created.transcript).toBe(
       "Call Sam about the contract. Pound pound tasks today",
     );
@@ -135,9 +135,9 @@ describe("spoken tags in create_audio_note", () => {
     expect(repository.completions[0]).toMatchObject({
       transcript: "Review the budget pound pound tasks today",
       summary: "Review the budget.",
-      tags: ["#tasks-today"],
+      tags: ["#task-today"],
     });
-    expect(created.tags).toEqual(["#tasks-today"]);
+    expect(created.tags).toEqual(["#task-today"]);
     expect(created.summary).toBe("Review the budget.");
   });
 
@@ -168,7 +168,7 @@ describe("spoken tags in create_audio_note", () => {
     expect(repository.textWrites[0]?.content).toBe("Just a plain note");
   });
 
-  it("creates a new tag when the existing tags cannot be read", async () => {
+  it("still tags the note when the existing tags cannot be read", async () => {
     const { service, repository } = fixture();
     repository.listError = new Error("firestore unavailable");
 
@@ -176,8 +176,8 @@ describe("spoken tags in create_audio_note", () => {
       transcript: "Call Sam pound pound tasks today",
     });
 
-    expect(created.tags).toEqual(["#tasks-today"]);
-    expect(repository.textWrites[0]?.content).toBe("Call Sam\n\n#tasks-today");
+    expect(created.tags).toEqual(["#task-today"]);
+    expect(repository.textWrites[0]?.content).toBe("Call Sam\n\n#task-today");
   });
 
   it("leaves a marker with no words after it as spoken", async () => {

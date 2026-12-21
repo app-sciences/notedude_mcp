@@ -63,8 +63,8 @@ describe("decodeAudioInput", () => {
 describe("tag semantics", () => {
   it("normalizes, lowercases, and de-duplicates tags", () => {
     expect(
-      normalizeTags(["Work", "#work", "#Tasks-Today", "project_7"]),
-    ).toEqual(["#work", "#tasks-today", "#project_7"]);
+      normalizeTags(["Work", "#work", "#Task-Today", "project_7"]),
+    ).toEqual(["#work", "#task-today", "#project_7"]);
   });
 
   it.each(["", "#", "two words", "#bad.tag", "équipe"])(
@@ -81,13 +81,9 @@ describe("tag semantics", () => {
   });
 
   it("extracts exact tags without partial matches", () => {
-    const content = "Plan #Work, then #workshop and (#TASKS-TODAY).";
+    const content = "Plan #Work, then #workshop and (#TASK-TODAY).";
 
-    expect(extractTags(content)).toEqual([
-      "#work",
-      "#workshop",
-      "#tasks-today",
-    ]);
+    expect(extractTags(content)).toEqual(["#work", "#workshop", "#task-today"]);
     expect(hasExactTag(content, "#work")).toBe(true);
     expect(hasExactTag("Only #workshop", "#work")).toBe(false);
   });

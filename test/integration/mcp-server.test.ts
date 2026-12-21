@@ -24,7 +24,7 @@ describe("NoteDude MCP server", () => {
     repository.notes = [
       {
         id: "today-note",
-        content: "Prepare demo #work #tasks-today",
+        content: "Prepare demo #work #task-today",
         pinned: false,
         tagPinned: false,
         createdAt: 1,
@@ -85,13 +85,13 @@ describe("NoteDude MCP server", () => {
       name: "update_note",
       arguments: {
         note_id: "today-note",
-        content: "Prepare demo #work #tasks-done",
+        content: "Prepare demo #work #task-done",
         expected_updated_at: note.updated_at,
       },
     });
     expect(edited.isError).toBeFalsy();
     expect(edited.structuredContent).toMatchObject({
-      note: { id: "today-note", tags: ["#work", "#tasks-done"] },
+      note: { id: "today-note", tags: ["#work", "#task-done"] },
     });
 
     // The same stale timestamp again: the note has moved on.
@@ -170,18 +170,18 @@ describe("NoteDude MCP server", () => {
 
     const result = await client.callTool({
       name: "create_note",
-      arguments: { content: "Call Sam", tags: ["Work", "tasks-today"] },
+      arguments: { content: "Call Sam", tags: ["Work", "task-today"] },
     });
 
     expect(result.isError).not.toBe(true);
     expect(result.structuredContent).toMatchObject({
       note: {
         id: "note-123",
-        content: "Call Sam\n\n#work #tasks-today",
+        content: "Call Sam\n\n#work #task-today",
         title: "Call Sam",
         pinned: false,
         tag_pinned: false,
-        tags: ["#work", "#tasks-today"],
+        tags: ["#work", "#task-today"],
         has_audio: false,
       },
     });
@@ -212,7 +212,7 @@ describe("NoteDude MCP server", () => {
 
     const result = await client.callTool({
       name: "create_audio_note",
-      arguments: { transcript: "Call Sam", tags: ["tasks-today"] },
+      arguments: { transcript: "Call Sam", tags: ["task-today"] },
     });
 
     expect(result.isError).not.toBe(true);
@@ -223,9 +223,9 @@ describe("NoteDude MCP server", () => {
       audio_reference: null,
       transcript: "Call Sam",
       summary: null,
-      tags: ["#tasks-today"],
+      tags: ["#task-today"],
     });
-    expect(repository.textWrites[0]?.content).toBe("Call Sam\n\n#tasks-today");
+    expect(repository.textWrites[0]?.content).toBe("Call Sam\n\n#task-today");
   });
 
   it("tells a free user to send a transcript when they send audio alone", async () => {
