@@ -28,8 +28,9 @@ the transcript from the phone's on-device model in `transcript`. Set it with the
 the console (NoteDude's security rules do not let clients write that document).
 
 **Spoken tags.** End a voice note with "pound pound" and some words, for example "call Sam
-about the contract, pound pound tasks today", and the words become the note's tag: an existing
-tag with the same words is reused, otherwise a new `#word1-word2` tag is created. See "Spoken
+about the contract, pound pound task today", and the words become the note's tag: a task list
+if they name one, otherwise an existing tag with the same words, otherwise a new
+`#word1-word2` tag. See "Spoken
 tags" in the spec.
 
 The durable behavior and data contract is in
@@ -51,9 +52,10 @@ The source object is uploaded with a create-only generation precondition before 
 call. A later failure retains the object and records a sanitized failed state. The endpoint
 uses the recommended remote-server Streamable HTTP transport in stateless JSON response mode.
 
-`list_tasks_due_today` follows NoteDude's existing task model: an active note carrying the
-exact `#tasks-today` tag is due today. Exact matching prevents `#work` from matching
-`#workshop`.
+`list_tasks_due_today` follows NoteDude's task lists: backlog (`#task`), todo (`#task-todo`),
+today (`#task-today`) and done (`#task-done`). An active note in today is due today. Notes from
+before the lists were renamed keep working under their older `#tasks-*` tags. Exact matching
+prevents `#work` from matching `#workshop`.
 
 ## Authentication
 

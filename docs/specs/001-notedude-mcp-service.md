@@ -26,14 +26,25 @@ note mentions it again. The transcript and summary stay.
 
 The existing NoteDude application stores notes under `users/{uid}/notes/{noteId}` with the
 fields `content`, `pinned`, `tagPinned`, `createdAt`, and `updatedAt`. Tags are exact `#tag`
-tokens embedded in `content`; task queues use `#tasks-*`, including `#tasks-today`.
+tokens embedded in `content`. Task lists are tags too (notedude2#307, spec.md "Task lists"):
+
+| List    | Tag           | Older tags that still mean it                                                                               |
+| ------- | ------------- | ----------------------------------------------------------------------------------------------------------- |
+| backlog | `#task`       | `#tasks-inbox`, `#tasks-nearterm`, `#tasks-shortterm`, `#tasks-longterm`, `#tasks-backlog`, `#task-backlog` |
+| todo    | `#task-todo`  | `#tasks-todo`                                                                                               |
+| today   | `#task-today` | `#tasks-today`                                                                                              |
+| done    | `#task-done`  | `#tasks-done`                                                                                               |
+
+The service never rewrites an older tag. It finds notes under it, as the app does. The table is
+in `src/domain/task-lists.ts`, with copies in notedude2 and notedude-core; change all three
+together.
 
 The MCP service preserves that contract. Audio-specific data is stored separately under
 `users/{uid}/audioNotes/{noteId}`, keyed by the same note id. A completed audio note writes
 its AI summary followed by its normalized tags to the compatible `content` field. The full
 transcript remains in the audio metadata record. Existing non-audio notes remain listable.
 
-Accordingly, `list_tasks_due_today` means notes carrying the exact `#tasks-today` token.
+Accordingly, `list_tasks_due_today` means notes in the today list.
 NoteDude does not currently have an independent calendar due-date field. Archived notes are
 excluded from normal list and task results unless a tool explicitly offers and receives an
 `include_archived` option.
@@ -152,12 +163,14 @@ expected to be the last thing in the note, and it is removed from the note body.
 
 1. The phrase is lower-cased, diacritics are folded, and it is split into words on anything
    that is not `a-z` or `0-9`.
-2. If the words, ignoring case and separators, are the same as an existing tag, that tag is
-   reused (`tasks today`, `#tasks-today` and `#tasks_today` are one key). Several matching tags
+2. If the words name a task list, by its current tag or an older one, the tag is that list's
+   current tag. `task today` and `tasks today` sound alike, and both give `#task-today`.
+3. Otherwise, if the words, ignoring case and separators, are the same as an existing tag, that
+   tag is reused (`q3 plans`, `#q3-plans` and `#q3_plans` are one key). Several matching tags
    resolve to the most used, then the alphabetically first. Existing tags come from the user's
    notes, including archived ones.
-3. Otherwise a new tag `#word1-word2` is created, lower-case and hyphen separated.
-4. The tag is merged with any explicit `tags` without duplicates. If only the tag was spoken,
+4. Otherwise a new tag `#word1-word2` is created, lower-case and hyphen separated.
+5. The tag is merged with any explicit `tags` without duplicates. If only the tag was spoken,
    the note content is just the tag.
 
 A marker with no words after it, or with more than 10 words, is not a tag and the text is left
@@ -174,7 +187,7 @@ Creates a plain text note, with no audio, storage, or AI involved. Input is `con
 limit NoteDude's Firestore rules enforce) and optional `tags` (at most 20, `#` optional,
 normalized exactly as for `create_audio_note`). Tags are stored the way NoteDude stores them:
 inline in `content`, appended after a blank line, and a tag that the text already contains is
-not repeated. A note created with `tasks-today` is therefore returned by `list_tasks_due_today`
+not repeated. A note created with `task-today` is therefore returned by `list_tasks_due_today`
 immediately.
 
 The write is a create-only document with exactly the compatible fields (`content`, `pinned`,
@@ -193,12 +206,13 @@ does not return transcript text or a source URI.
 ### `list_notes_by_tag`
 
 Accepts one tag plus the same list controls. Matching is case-insensitive after normalization
-and exact: `#work` does not match `#workshop`. Results preserve newest-updated ordering.
+and exact: `#work` does not match `#workshop`. A task list's current tag also finds notes under
+its older tags; an older tag finds only itself. Results preserve newest-updated ordering.
 
 ### `list_tasks_due_today`
 
-Returns unarchived notes with the exact `#tasks-today` tag, newest-updated first. It accepts
-only the bounded `limit`. Notes tagged `#tasks-done` are excluded defensively even if malformed
+Returns unarchived notes in the today list, newest-updated first. It accepts only the bounded
+`limit`. Notes also in the done list are excluded defensively even if malformed
 legacy data contains both task tags.
 
 ## Persistence model
