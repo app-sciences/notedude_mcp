@@ -4,8 +4,8 @@
 #   gh workflow run release.yml -f bump=minor
 # To roll back, or to deploy an older release again, pass redeploy=<tag>.
 #
-# The `production` environment can require a named reviewer: add one in Settings > Environments
-# and the deploy job waits for that person to approve before anything goes live.
+# The `production` environment's required reviewer approves the deploy, and Google accepts a
+# production run only when the releasing account started it (ops/setup-gcp-deploy.sh, #62).
 name: Release to production
 
 on:

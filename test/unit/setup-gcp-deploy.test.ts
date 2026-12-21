@@ -143,6 +143,32 @@ describe("ops/setup-gcp-deploy.sh", () => {
     expect(provider).not.toContain("preview");
   });
 
+  // Google, not only GitHub's environment settings, decides who may release: production trusts
+  // only runs the releasing account started, checked by numeric account id (#62).
+  it("trusts production only from runs the releasing account started", () => {
+    const { code, calls } = run([
+      "notedude-mcp",
+      "production",
+      "notedude_mcp",
+      "notedude2",
+    ]);
+    expect(code).toBe(0);
+    expect(providerCall(calls)).toContain(
+      "(assertion.environment == 'production' && assertion.ref == 'refs/heads/main' && assertion.actor_id == '20212')",
+    );
+  });
+
+  it("lets anyone's merge or preview deploy to dev", () => {
+    const { code, calls } = run([
+      "client-david-website-agent",
+      "dev",
+      "notedude_mcp",
+      "notedude2",
+    ]);
+    expect(code).toBe(0);
+    expect(providerCall(calls)).not.toContain("actor");
+  });
+
   it("lets each repository act as the deploy account by its numeric id", () => {
     const { calls, out } = run([
       "notedude-mcp",

@@ -244,8 +244,10 @@ different Google accounts):
    Leave `NOTEDUDE_DATA_PROJECT_ID` and `NOTEDUDE_STORAGE_BUCKET` unset: each project serves its
    own data. A missing required variable fails the run with the list of what is missing.
 
-4. Add yourself as a required reviewer on the `production` environment, so a release waits for
-   approval.
+4. Limit the `production` environment to the `main` branch and add yourself as its required
+   reviewer (GitHub's Free plan allows reviewers only in public repositories). Whatever GitHub's
+   settings say, the setup script lets Google accept a production run only when the releasing
+   account (appsciences) started it (#62).
 5. After the first green keyless deploy to DEV, delete the old `firebase` environment and its
    `FIREBASE_SERVICE_ACCOUNT` secret, and disable that key in the Cloud console (IAM > Service
    accounts > Keys). The `OPENAI_API_KEY` secret stays in Firebase Secret Manager and CI never
