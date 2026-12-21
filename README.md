@@ -288,3 +288,14 @@ and validated structured content.
 
 A Claude artifact reaches the service through the artifact `mcp` capability, which calls the
 viewer's own connector with the viewer's credentials, so the page never holds a token.
+
+## License
+
+Copyright the NoteDude MCP authors. Licensed under the
+[GNU Affero General Public License v3.0 only](LICENSE) (SPDX: `AGPL-3.0-only`), with no warranty.
+
+If you run a modified version of this server for other people to use over a network, section 13
+of the license requires you to offer those users the source code of your version.
+
+Report security problems privately as described in [SECURITY.md](SECURITY.md), not in a public
+issue.
