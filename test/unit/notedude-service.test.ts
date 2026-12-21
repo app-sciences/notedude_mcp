@@ -68,15 +68,26 @@ describe("NoteDudeService.createAudioNote", () => {
       "complete",
     ]);
     expect(storage.saved[0]?.bytes).toEqual(original);
+    // #67: the recording is stored as an attachment and the note links to it.
+    const attachmentId = storage.saved[0]!.attachmentId;
+    expect(attachmentId).toMatch(/^[A-Za-z0-9]{16}$/);
+    expect(storage.saved[0]?.name).toBe("Recording.mp3");
+    const reference = `[Recording.mp3](attach:${attachmentId})`;
     expect(ai.transcribedBytes).toEqual(original);
     expect(ai.summarizedTranscript).toBe(ai.transcript);
     expect(repository.processingWrites[0]).toMatchObject({
       noteId: "note-123",
       tags: ["#work", "#tasks-today"],
-      source: { uri: expect.stringMatching(/^gs:\/\//) },
+      source: {
+        uri: expect.stringMatching(/^gs:\/\//),
+        path: `users/user-1/attachments/${attachmentId}`,
+        attachmentId,
+        reference,
+      },
     });
     expect(repository.completions[0]).toMatchObject({
       noteId: "note-123",
+      source: { reference },
       transcript: ai.transcript,
       summary: ai.summary,
       models: {
@@ -88,10 +99,46 @@ describe("NoteDudeService.createAudioNote", () => {
       noteId: "note-123",
       status: "ready",
       sourceUri: expect.stringMatching(/^gs:\/\//),
+      audioReference: reference,
       transcript: ai.transcript,
       summary: ai.summary,
       tags: ["#work", "#tasks-today"],
     });
+  });
+
+  it("names the recording by its type, whatever the device called the file", async () => {
+    const { service, storage } = createFixture();
+
+    await service.createAudioNote({
+      audioBase64: "AQI=",
+      mimeType: "audio/mp4",
+      filename: "4f1c2b9e-0d7a-4c55-9b1e-2a6f3d8e7c10.m4a",
+      transcript: "Call Sam",
+    });
+
+    expect(storage.saved[0]).toMatchObject({
+      name: "Recording.m4a",
+      filename: "4f1c2b9e-0d7a-4c55-9b1e-2a6f3d8e7c10.m4a",
+    });
+  });
+
+  it("gives every recording its own attachment id", async () => {
+    const { service, storage } = createFixture();
+
+    await service.createAudioNote({
+      audioBase64: "AQI=",
+      mimeType: "audio/wav",
+      transcript: "one",
+    });
+    await service.createAudioNote({
+      audioBase64: "AQI=",
+      mimeType: "audio/wav",
+      transcript: "two",
+    });
+
+    expect(storage.saved[0]?.attachmentId).not.toBe(
+      storage.saved[1]?.attachmentId,
+    );
   });
 
   it("does not create a record when the source upload fails", async () => {
@@ -147,7 +194,15 @@ describe("NoteDudeService.createAudioNote", () => {
       expect(String(error)).not.toContain("with secret");
       expect(fixture.storage.saved).toHaveLength(1);
       expect(fixture.repository.failures).toEqual([
-        expect.objectContaining({ noteId: "note-123", stage, tags: ["#work"] }),
+        expect.objectContaining({
+          noteId: "note-123",
+          stage,
+          tags: ["#work"],
+          // The failed note keeps its link, so the recording can still be played.
+          source: expect.objectContaining({
+            reference: `[Recording.wav](attach:${fixture.storage.saved[0]!.attachmentId})`,
+          }),
+        }),
       ]);
     },
   );

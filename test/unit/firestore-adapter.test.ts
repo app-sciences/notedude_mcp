@@ -5,17 +5,19 @@ import type {
   CompleteAudioNote,
   CreateProcessingAudioNote,
   FailAudioNote,
-  StoredAudioSource,
+  AudioNoteSource,
 } from "../../src/application/ports.js";
 import { FirestoreNoteRepository } from "../../src/adapters/firestore.js";
 
-const source: StoredAudioSource = {
-  uri: "gs://bucket/source.mp3",
-  path: "users/user-1/audio-notes/note-1/source.mp3",
+const source: AudioNoteSource = {
+  uri: "gs://bucket/users/user-1/attachments/Rec0rdingId12345",
+  path: "users/user-1/attachments/Rec0rdingId12345",
+  attachmentId: "Rec0rdingId12345",
   mimeType: "audio/mpeg",
   filename: "voice.mp3",
   byteLength: 3,
   sha256: "abc123",
+  reference: "[Recording.mp3](attach:Rec0rdingId12345)",
 };
 
 class FakeDocumentReference {
@@ -183,7 +185,8 @@ describe("FirestoreNoteRepository", () => {
         kind: "set",
         path: "users/user-1/notes/note-1",
         data: expect.objectContaining({
-          content: "Audio note is being processed.\n\n#work",
+          content:
+            "Audio note is being processed.\n\n[Recording.mp3](attach:Rec0rdingId12345)\n\n#work",
           pinned: false,
           tagPinned: false,
           createdAt: 1000,
@@ -224,7 +227,10 @@ describe("FirestoreNoteRepository", () => {
       expect.objectContaining({
         kind: "update",
         path: "users/user-1/notes/note-1",
-        data: expect.objectContaining({ content: "Short summary\n\n#work" }),
+        data: expect.objectContaining({
+          content:
+            "Short summary\n\n[Recording.mp3](attach:Rec0rdingId12345)\n\n#work",
+        }),
       }),
       expect.objectContaining({
         kind: "set",
@@ -262,7 +268,8 @@ describe("FirestoreNoteRepository", () => {
         kind: "update",
         path: "users/user-1/notes/note-1",
         data: expect.objectContaining({
-          content: "Audio note processing failed.\n\n#work",
+          content:
+            "Audio note processing failed.\n\n[Recording.mp3](attach:Rec0rdingId12345)\n\n#work",
         }),
       }),
       expect.objectContaining({

@@ -95,3 +95,20 @@ export function buildNoteContent(
   if (normalizedBody === "") return tags.join(" ");
   return `${normalizedBody}\n\n${tags.join(" ")}`;
 }
+
+/**
+ * An audio note's text (#67): what was said, or a status line, then the link to its recording
+ * on a paragraph of its own, then the tags. The link stays first-line-free, so the note's title
+ * is always its text.
+ */
+export function buildAudioNoteContent(
+  body: string,
+  reference: string,
+  tags: readonly string[],
+): string {
+  const normalizedBody = body.trim();
+  return buildNoteContent(
+    normalizedBody === "" ? reference : `${normalizedBody}\n\n${reference}`,
+    tags,
+  );
+}

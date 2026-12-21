@@ -155,6 +155,9 @@ describe("NoteDude MCP server", () => {
     expect(result.structuredContent).toMatchObject({
       note_id: "note-123",
       status: "ready",
+      audio_reference: expect.stringMatching(
+        /^\[Recording\.mp3\]\(attach:[A-Za-z0-9]{16}\)$/,
+      ),
       transcript: "Transcript from the recording.",
       summary: "Summary of the recording.",
       tags: ["#idea"],
@@ -217,6 +220,7 @@ describe("NoteDude MCP server", () => {
       note_id: "note-123",
       status: "ready",
       source_uri: null,
+      audio_reference: null,
       transcript: "Call Sam",
       summary: null,
       tags: ["#tasks-today"],

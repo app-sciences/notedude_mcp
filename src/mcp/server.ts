@@ -94,7 +94,7 @@ export function createNoteDudeMcpServer(service: NoteDudeService): McpServer {
     {
       title: "Create audio note",
       description:
-        "Create a NoteDude note from a voice recording. Send the text in transcript, transcribed on the device (free): it is used as written. Optionally send audio_base64 and mime_type as well to keep the original audio. Audio alone is transcribed and summarized by the server, which is part of the paid plan.",
+        "Create a NoteDude note from a voice recording. Send the text in transcript, transcribed on the device (free): it is used as written. Optionally send audio_base64 and mime_type as well to keep the original audio: the note then links to the recording, which plays in the NoteDude app. Audio alone is transcribed and summarized by the server, which is part of the paid plan.",
       inputSchema: {
         transcript: z
           .string()
@@ -124,6 +124,12 @@ export function createNoteDudeMcpServer(service: NoteDudeService): McpServer {
           .string()
           .nullable()
           .describe("Stored audio location, null when no audio was sent"),
+        audio_reference: z
+          .string()
+          .nullable()
+          .describe(
+            "The note's link to its recording, [Recording.<ext>](attach:<id>), which plays it in the NoteDude app; null when no audio was sent",
+          ),
         transcript: z.string(),
         summary: z
           .string()
@@ -145,6 +151,7 @@ export function createNoteDudeMcpServer(service: NoteDudeService): McpServer {
           note_id: created.noteId,
           status: created.status,
           source_uri: created.sourceUri,
+          audio_reference: created.audioReference,
           transcript: created.transcript,
           summary: created.summary,
           tags: created.tags,

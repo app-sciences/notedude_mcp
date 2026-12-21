@@ -20,7 +20,12 @@ export interface StorageBucketLike {
         metadata: {
           contentType: string;
           cacheControl: string;
-          metadata: { sha256: string; originalFilename: string; name?: string };
+          metadata: {
+            sha256: string;
+            originalFilename: string;
+            name?: string;
+            noteId?: string;
+          };
         };
       },
     ): Promise<unknown>;
@@ -33,6 +38,17 @@ function assertPathIdentifier(value: string): void {
   }
 }
 
+/** The id format the web app's `attach:<id>` parser accepts and its rules path expects. */
+function assertAttachmentId(value: string): void {
+  if (!/^[A-Za-z0-9]{8,64}$/.test(value)) {
+    throw new Error("Attachment id is invalid.");
+  }
+}
+
+/**
+ * Stores an audio note's recording with the attachments (#67), at the path the web app reads
+ * for `[Recording.<ext>](attach:<id>)`. Its Storage rules let only the owner read it there.
+ */
 export class FirebaseAudioSourceStore implements AudioSourceStore {
   constructor(private readonly bucket: StorageBucketLike) {
     if (bucket.name === "") throw new Error("Storage bucket name is required.");
@@ -41,19 +57,18 @@ export class FirebaseAudioSourceStore implements AudioSourceStore {
   async saveOriginal(input: {
     userId: string;
     noteId: string;
+    attachmentId: string;
+    name: string;
     bytes: Buffer;
     mimeType: string;
     filename: string;
-    extension: string;
   }): Promise<StoredAudioSource> {
     assertPathIdentifier(input.userId);
     assertPathIdentifier(input.noteId);
-    if (!/^[a-z0-9]+$/.test(input.extension)) {
-      throw new Error("Storage file extension is invalid.");
-    }
+    assertAttachmentId(input.attachmentId);
 
     const sha256 = createHash("sha256").update(input.bytes).digest("hex");
-    const path = `users/${input.userId}/audio-notes/${input.noteId}/source.${input.extension}`;
+    const path = `users/${input.userId}/attachments/${input.attachmentId}`;
     await this.bucket.file(path).save(input.bytes, {
       resumable: false,
       validation: "crc32c",
@@ -64,6 +79,8 @@ export class FirebaseAudioSourceStore implements AudioSourceStore {
         metadata: {
           sha256,
           originalFilename: input.filename,
+          name: input.name,
+          noteId: input.noteId,
         },
       },
     });
@@ -71,6 +88,7 @@ export class FirebaseAudioSourceStore implements AudioSourceStore {
     return {
       uri: `gs://${this.bucket.name}/${path}`,
       path,
+      attachmentId: input.attachmentId,
       mimeType: input.mimeType,
       filename: input.filename,
       byteLength: input.bytes.byteLength,
@@ -92,9 +110,7 @@ export class FirebaseAttachmentStore implements AttachmentStore {
     filename: string;
   }): Promise<StoredAttachment> {
     assertPathIdentifier(input.userId);
-    if (!/^[A-Za-z0-9]{8,64}$/.test(input.id)) {
-      throw new Error("Attachment id is invalid.");
-    }
+    assertAttachmentId(input.id);
 
     const sha256 = createHash("sha256").update(input.bytes).digest("hex");
     // The web app's storage.rules and reference syntax expect exactly this path.

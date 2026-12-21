@@ -17,6 +17,11 @@ The original audio object is the source of truth. A transcript and summary are d
 they may be regenerated, but the service never replaces or deletes the source object while
 creating a note.
 
+The recording is stored as one of the user's attachments and the note links to it, so it plays
+in the NoteDude app (#67, see "The recording's link" below). Removing that link from the note
+hands the file to the attachment sweep like any attachment: it is deleted 30 days later unless a
+note mentions it again. The transcript and summary stay.
+
 ## Compatibility decisions
 
 The existing NoteDude application stores notes under `users/{uid}/notes/{noteId}` with the
@@ -89,15 +94,18 @@ stored, transcribed, or counted against the audio quota.
 Processing order for audio with no `transcript`:
 
 1. Allocate a Firestore note id.
-2. Save the exact decoded bytes to
-   `users/{uid}/audio-notes/{noteId}/source.<extension>` using a create-only storage
-   precondition. Record the byte length and SHA-256 digest as object metadata.
+2. Save the exact decoded bytes to `users/{uid}/attachments/{attachmentId}`, the web app's
+   attachment path, using a create-only storage precondition. `attachmentId` is a new random
+   16-character alphanumeric id. Record the SHA-256 digest, the sent file name
+   (`originalFilename`), the link's name (`name`) and the note id as object metadata.
 3. Atomically create the compatible note record and audio metadata record with processing
-   status `processing`. The note content is a visible processing placeholder plus tags.
+   status `processing`. The note content is a visible processing placeholder, the recording's
+   link, then tags.
 4. Transcribe the preserved bytes through the configured AI adapter.
 5. Summarize the transcript through the configured AI adapter.
 6. Atomically store the transcript, summary, model identifiers, completion timestamp, and
-   status `ready`, and replace the compatible note content with the summary plus tags.
+   status `ready`, and replace the compatible note content with the summary, the recording's
+   link, then tags.
 
 The default production AI adapter uses OpenAI file transcription and the Responses API.
 `OPENAI_TRANSCRIPTION_MODEL` defaults to `gpt-transcribe`; `OPENAI_SUMMARY_MODEL` is a
@@ -105,15 +113,35 @@ required Firebase string parameter so deployment owners choose the cost/quality 
 
 If transcription, summarization, or the completion write fails after the source upload, the
 source object is retained. The audio metadata becomes `failed` with a sanitized stage and
-message, and the compatible note becomes a visible failed-processing placeholder. The tool
+message, and the compatible note becomes a visible failed-processing placeholder that keeps the
+recording's link, so the audio can still be played. The tool
 returns an MCP error containing the note id but no secret or raw provider response. This
 version does not expose retry or deletion tools.
 
-Output includes the note id, processing status, summary, transcript, normalized tags, and a
-`gs://` source URI. `source_uri` is null when no audio was sent, and `summary` is null whenever
-the text was supplied as written. When the client supplies the transcript, the audio metadata
-records the models as `client` and `none`. It never returns audio bytes or a public download
-URL.
+Output includes the note id, processing status, summary, transcript, normalized tags, a
+`gs://` source URI and `audio_reference`, the note's link to the recording. `source_uri` and
+`audio_reference` are null when no audio was sent, and `summary` is null whenever the text was
+supplied as written. When the client supplies the transcript, the audio metadata records the
+models as `client` and `none`. It never returns audio bytes or a public download URL.
+
+#### The recording's link
+
+When audio is sent, the note holds `[Recording.<ext>](attach:<attachmentId>)` on a paragraph
+of its own, after the text and before the tags, from its first write: processing, ready and
+failed notes all carry it. `<ext>` is the stored extension for the MIME type (`m4a`, `mp3`,
+`wav`, …); devices name files by an id, so the link always reads `Recording.<ext>`. The note
+content limit counts the link, and text that would not fit with it is refused before anything
+is stored.
+
+The link is the web app's attachment syntax (notedude2 spec.md, "Attachments"): the app shows
+it as a chip and opens the recording in a new tab, in the browser's own player. Having the link
+is not enough to play someone else's recording: `attach:<id>` is not a URL, the app resolves it
+only under the signed-in user's own `users/{uid}/` path, and the web app's `storage.rules` let
+only the owner read it. The app reads the bytes as the signed-in user and never creates a
+shareable download URL (notedude2 #346).
+
+Recordings made before #67 stay under `users/{uid}/audio-notes/{noteId}/source.<extension>`
+with no link in their note.
 
 #### Spoken tags
 
@@ -189,7 +217,7 @@ updatedAt: Firestore timestamp
 
 ```text
 status: "processing" | "ready" | "failed"
-source: { uri, path, mimeType, filename, byteLength, sha256 }
+source: { uri, path, attachmentId, mimeType, filename, byteLength, sha256, reference }
 tags: string[]
 transcript?: string
 summary?: string
@@ -283,6 +311,7 @@ unit-tested against a fake server, including the CSP that a stale deploy once re
   `list_tasks_due_today`.
 - A successful create preserves byte-identical original audio and returns stored transcript
   and summary data.
+- A note made with audio links to its recording as an attachment, in every processing state.
 - A failure after upload leaves a traceable source object and failed record.
 - Note, tag, and today-task queries follow exact NoteDude tag semantics.
 - The endpoint rejects unauthenticated requests without invoking tool dependencies.

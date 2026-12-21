@@ -32,6 +32,8 @@ export class FakeEntitlements implements EntitlementReader {
 export class FakeAudioSourceStore implements AudioSourceStore {
   readonly saved: Array<{
     noteId: string;
+    attachmentId: string;
+    name: string;
     bytes: Buffer;
     mimeType: string;
     filename: string;
@@ -42,6 +44,8 @@ export class FakeAudioSourceStore implements AudioSourceStore {
   async saveOriginal(input: {
     userId: string;
     noteId: string;
+    attachmentId: string;
+    name: string;
     bytes: Buffer;
     mimeType: string;
     filename: string;
@@ -50,13 +54,17 @@ export class FakeAudioSourceStore implements AudioSourceStore {
     if (this.failWith) throw this.failWith;
     this.saved.push({
       noteId: input.noteId,
+      attachmentId: input.attachmentId,
+      name: input.name,
       bytes: Buffer.from(input.bytes),
       mimeType: input.mimeType,
       filename: input.filename,
     });
+    const path = `users/${input.userId}/attachments/${input.attachmentId}`;
     return {
-      uri: `gs://test-bucket/users/${input.userId}/audio-notes/${input.noteId}/source.mp3`,
-      path: `users/${input.userId}/audio-notes/${input.noteId}/source.mp3`,
+      uri: `gs://test-bucket/${path}`,
+      path,
+      attachmentId: input.attachmentId,
       mimeType: input.mimeType,
       filename: input.filename,
       byteLength: input.bytes.byteLength,

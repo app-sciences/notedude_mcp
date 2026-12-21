@@ -7,7 +7,11 @@ assistant. It is written for users and for the deployment owner's privacy policy
 
 For each audio note you create through the service:
 
-- The **original audio file** in Cloud Storage under `users/<your uid>/audio-notes/`.
+- The **original audio file** in Cloud Storage, with your attachments under
+  `users/<your uid>/attachments/` (recordings made before this change are under
+  `users/<your uid>/audio-notes/`). The note links to it so you can play it in NoteDude. Only
+  your signed-in account can read it: the link is not a web address, and the app never creates
+  a shareable download link for it.
 - A **transcript**, a **summary**, the models used and the processing status, in Firestore
   under `users/<your uid>/audioNotes/`.
 - A **note** in your normal NoteDude notes containing the summary and tags.
@@ -29,7 +33,9 @@ one-way hashes.
 
 ## Retention and deletion
 
-- Audio, transcripts and summaries are kept until you delete them.
+- Audio, transcripts and summaries are kept until you delete them. If you remove a recording's
+  link from its note, the recording is deleted 30 days later, like any attachment, unless a
+  note links to it again.
 - You can delete all audio-derived data at any time. Send an authenticated request:
 
   ```http
