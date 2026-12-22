@@ -312,9 +312,14 @@ describe("NoteDudeService note queries", () => {
   it("lists a task list's notes under its current and older tags, but an older tag only by itself", async () => {
     const { service, repository } = createFixture();
     repository.notes = [
-      note({ id: "backlog", content: "a #task", updatedAt: 6 }),
-      note({ id: "short", content: "b #tasks-shortterm", updatedAt: 5 }),
-      note({ id: "near", content: "c #tasks-nearterm", updatedAt: 4 }),
+      note({ id: "backlog", content: "a #task", updatedAt: 7 }),
+      note({ id: "short", content: "b #tasks-shortterm", updatedAt: 6 }),
+      note({ id: "near", content: "c #tasks-nearterm", updatedAt: 5 }),
+      note({
+        id: "hyphen",
+        content: "c #tasks-acme #tasks-near-term",
+        updatedAt: 4,
+      }),
       note({ id: "todo", content: "d #task-todo", updatedAt: 3 }),
       note({ id: "today", content: "e #tasks-today", updatedAt: 2 }),
       note({ id: "plain", content: "f #tasks", updatedAt: 1 }),
@@ -322,7 +327,7 @@ describe("NoteDudeService note queries", () => {
     const ids = async (tag: string) =>
       (await service.listNotesByTag({ tag, limit: 10 })).map(({ id }) => id);
 
-    expect(await ids("task")).toEqual(["backlog", "short", "near"]);
+    expect(await ids("task")).toEqual(["backlog", "short", "near", "hyphen"]);
     expect(await ids("#Task-Todo")).toEqual(["todo"]);
     expect(await ids("task-today")).toEqual(["today"]);
     expect(await ids("tasks-shortterm")).toEqual(["short"]);
