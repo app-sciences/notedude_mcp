@@ -64,6 +64,7 @@ Public clients only. Accepts `client_name` and `redirect_uris`.
   No fragments and no user name or password. Anything else returns `invalid_redirect_uri`. The two
   app forms rely on PKCE, which every authorization request already requires: a scheme proves
   nothing about which app receives the code (RFC 8252 §8.1).
+
 - At most 10 redirect URIs and 200 characters for `client_name`.
 - Returns `client_id` (random, 256 bits), `token_endpoint_auth_method: "none"`, the registered
   redirect URIs and `grant_types`. No client secret is issued.

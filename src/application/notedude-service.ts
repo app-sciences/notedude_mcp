@@ -1,4 +1,9 @@
 import {
+  compareListOrder,
+  decodeListCursor,
+  encodeListCursor,
+} from "./list-cursor.js";
+import {
   decodeAudioInput,
   normalizeTags,
   recordingName,
@@ -72,6 +77,14 @@ export interface CreateNoteInput {
 export interface ListNotesInput {
   limit?: number;
   includeArchived?: boolean;
+  /** Where the previous page stopped: its `nextCursor` (#83). */
+  cursor?: string | undefined;
+}
+
+/** One page of list results; `nextCursor` is set when more notes match (#83). */
+export interface NotesPage {
+  notes: NoteView[];
+  nextCursor?: string;
 }
 
 export interface ListNotesByTagInput extends ListNotesInput {
@@ -559,6 +572,10 @@ export class NoteDudeService {
   }
 
   async listNotes(input: ListNotesInput = {}): Promise<NoteView[]> {
+    return (await this.listNotesPage(input)).notes;
+  }
+
+  async listNotesPage(input: ListNotesInput = {}): Promise<NotesPage> {
     return this.#filterAndProject(await this.#repository.listNotes(), {
       ...input,
       predicate: () => true,
@@ -566,6 +583,10 @@ export class NoteDudeService {
   }
 
   async listNotesByTag(input: ListNotesByTagInput): Promise<NoteView[]> {
+    return (await this.listNotesByTagPage(input)).notes;
+  }
+
+  async listNotesByTagPage(input: ListNotesByTagInput): Promise<NotesPage> {
     const [tag] = normalizeTags([input.tag]);
     if (!tag) throw new Error("tag is required.");
     return this.#filterAndProject(await this.#repository.listNotes(), {
@@ -583,7 +604,7 @@ export class NoteDudeService {
       predicate: (note) =>
         hasTagOrAlias(note.content, TODAY.tag) &&
         !hasTagOrAlias(note.content, DONE.tag),
-    });
+    }).notes;
   }
 
   async #recordFailure(
@@ -609,16 +630,29 @@ export class NoteDudeService {
   #filterAndProject(
     notes: NoteRecord[],
     options: ListNotesInput & { predicate: (note: NoteRecord) => boolean },
-  ): NoteView[] {
+  ): NotesPage {
     const limit = validatedLimit(options.limit);
-    return notes
+    const after =
+      options.cursor === undefined
+        ? undefined
+        : decodeListCursor(options.cursor);
+    const matching = notes
       .filter(
         (note) =>
           options.includeArchived || !hasExactTag(note.content, "#archived"),
       )
       .filter(options.predicate)
-      .sort((left, right) => right.updatedAt - left.updatedAt)
-      .slice(0, limit)
-      .map(toNoteView);
+      .sort(compareListOrder)
+      .filter(
+        (note) => after === undefined || compareListOrder(after, note) < 0,
+      );
+    const page = matching.slice(0, limit);
+    const last = page.at(-1);
+    return {
+      notes: page.map(toNoteView),
+      ...(matching.length > limit && last
+        ? { nextCursor: encodeListCursor(last) }
+        : {}),
+    };
   }
 }

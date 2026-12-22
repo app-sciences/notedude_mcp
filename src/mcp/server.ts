@@ -5,6 +5,7 @@ import {
   AudioNoteProcessingError,
   PlanRequiredError,
   type NoteDudeService,
+  type NotesPage,
 } from "../application/notedude-service.js";
 import { AudioInputError } from "../domain/audio-input.js";
 import { FileInputError } from "../domain/file-input.js";
@@ -31,7 +32,28 @@ const notesOutputShape = {
 const listInputShape = {
   limit: z.number().int().min(1).max(100).default(50),
   include_archived: z.boolean().default(false),
+  cursor: z
+    .string()
+    .max(500)
+    .optional()
+    .describe("next_cursor from the previous call, to read the notes after it"),
 };
+
+/** The list tools page: next_cursor is present when more notes match (#83). */
+const pagedNotesOutputShape = {
+  ...notesOutputShape,
+  next_cursor: z
+    .string()
+    .optional()
+    .describe("Pass as cursor to read the next notes; absent on the last page"),
+};
+
+function serializePage(page: NotesPage) {
+  return {
+    notes: page.notes.map(serializeNote),
+    ...(page.nextCursor === undefined ? {} : { next_cursor: page.nextCursor }),
+  };
+}
 
 function serializeNote(note: NoteView) {
   return {
@@ -349,17 +371,19 @@ export function createNoteDudeMcpServer(service: NoteDudeService): McpServer {
     "list_notes",
     {
       title: "List notes",
-      description: "List NoteDude notes newest first.",
+      description:
+        "List NoteDude notes newest first. When more notes match than limit, next_cursor is returned: pass it as cursor to read the next ones.",
       inputSchema: listInputShape,
-      outputSchema: notesOutputShape,
+      outputSchema: pagedNotesOutputShape,
     },
-    async ({ limit, include_archived }) => {
+    async ({ limit, include_archived, cursor }) => {
       try {
-        const notes = await service.listNotes({
+        const page = await service.listNotesPage({
           limit,
           includeArchived: include_archived,
+          cursor,
         });
-        return successResult({ notes: notes.map(serializeNote) });
+        return successResult(serializePage(page));
       } catch (error) {
         return errorResult(error);
       }
@@ -376,16 +400,17 @@ export function createNoteDudeMcpServer(service: NoteDudeService): McpServer {
         tag: z.string().describe("Exact tag, with or without #"),
         ...listInputShape,
       },
-      outputSchema: notesOutputShape,
+      outputSchema: pagedNotesOutputShape,
     },
-    async ({ tag, limit, include_archived }) => {
+    async ({ tag, limit, include_archived, cursor }) => {
       try {
-        const notes = await service.listNotesByTag({
+        const page = await service.listNotesByTagPage({
           tag,
           limit,
           includeArchived: include_archived,
+          cursor,
         });
-        return successResult({ notes: notes.map(serializeNote) });
+        return successResult(serializePage(page));
       } catch (error) {
         return errorResult(error);
       }

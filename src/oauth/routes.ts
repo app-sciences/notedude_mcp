@@ -9,6 +9,7 @@ import {
   renderErrorPage,
   type FirebaseWebConfig,
 } from "./authorize-page.js";
+import { redirectTarget } from "./redirect-uri.js";
 import { OAuthError, type OAuthService } from "./service.js";
 
 export interface OAuthRouterOptions {
@@ -134,7 +135,7 @@ export function createOAuthRouter(options: OAuthRouterOptions): Router {
           .send(
             renderAuthorizePage({
               clientName: validated.client.clientName,
-              redirectHost: new URL(validated.redirectUri).host,
+              redirectHost: redirectTarget(validated.redirectUri),
               trusted: validated.trusted,
               params,
               config: firebaseWebConfig,
