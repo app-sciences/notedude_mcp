@@ -23,6 +23,9 @@ export const BACKLOG: TaskList = {
     "#tasks-nearterm",
     "#tasks-shortterm",
     "#tasks-longterm",
+    "#tasks-near-term",
+    "#tasks-short-term",
+    "#tasks-long-term",
   ],
 };
 export const TODO: TaskList = {
