@@ -288,6 +288,37 @@ describe("tenant isolation", () => {
     expect(constructed).toEqual(["alice"]);
   });
 
+  it("lets a client that lost a renewal's answer renew again and keep working", async () => {
+    const { app } = await build();
+    const alice = await connect(app, "token-alice");
+    const renew = (token: string) =>
+      request(app).post("/oauth/token").type("form").send({
+        grant_type: "refresh_token",
+        client_id: alice.clientId,
+        refresh_token: token,
+      });
+    expect((await renew(alice.refreshToken)).status).toBe(200); // lost
+
+    const retried = await renew(alice.refreshToken);
+
+    expect(retried.status).toBe(200);
+    const accessToken = field(retried, "access_token");
+    expect((await callTool(app, accessToken, "list_notes")).status).toBe(200);
+
+    // Once the new refresh token is used, the old one ends the connection.
+    const next = await renew(field(retried, "refresh_token"));
+    expect(next.status).toBe(200);
+    const reused = await renew(alice.refreshToken);
+    expect(reused.status).toBe(400);
+    expect(field(reused, "error")).toBe("invalid_grant");
+    const refused = await callTool(
+      app,
+      field(next, "access_token"),
+      "list_notes",
+    );
+    expect(refused.status).toBe(401);
+  });
+
   it("stops serving a user whose grants were revoked", async () => {
     const { app } = await build();
     const alice = await connect(app, "token-alice");
