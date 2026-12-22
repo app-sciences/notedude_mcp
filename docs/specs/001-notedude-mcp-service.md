@@ -318,9 +318,12 @@ A post-deploy smoke test (`npm run smoke -- <base-url>`, also the deploy workflo
 checks the running service rather than the repository: the discovery metadata names
 `<base-url>/mcp`, an unauthenticated `POST /mcp` is challenged with `resource_metadata`, and the
 sign-in page's CSP has a nonce for its script, the Firebase SDK path, and
-`https://apis.google.com` without `unsafe-inline`, `unsafe-eval` or a wildcard. Its checks are
-unit-tested against a fake server, including the CSP that a stale deploy once restored (#19,
-#23). Each run registers one throwaway OAuth client.
+`https://apis.google.com` without `unsafe-inline`, `unsafe-eval` or a wildcard. It also checks
+that the phone app can sign in (#83): the server registers clients for `app.notedude.mobile:/oauth`
+and for an Expo Go address (`exp://<host>/--/oauth`), refuses `app.notedude.mobile://oauth`, and the
+sign-in page for the Expo Go client names "Expo Go on this device" and carries the Return to the app
+link. Its checks are unit-tested against a fake server, including the CSP that a stale deploy once
+restored (#19, #23). Each run registers three throwaway OAuth clients.
 
 ## Acceptance criteria
 
