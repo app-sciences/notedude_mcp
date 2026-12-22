@@ -117,6 +117,44 @@ describe("NoteDude MCP server", () => {
     expect(bad.isError).toBe(true);
   });
 
+  it("pages list_notes with next_cursor and refuses a made-up cursor (#83)", async () => {
+    const { client, repository } = await connect();
+    repository.notes.push({
+      id: "older-note",
+      content: "Older",
+      pinned: false,
+      tagPinned: false,
+      createdAt: 1,
+      updatedAt: 1,
+      hasAudio: false,
+    });
+
+    const first = await client.callTool({
+      name: "list_notes",
+      arguments: { limit: 1 },
+    });
+    expect(first.structuredContent).toMatchObject({
+      notes: [{ id: "today-note" }],
+      next_cursor: expect.any(String),
+    });
+    const cursor = (first.structuredContent as { next_cursor: string })
+      .next_cursor;
+    const second = await client.callTool({
+      name: "list_notes",
+      arguments: { limit: 1, cursor },
+    });
+    expect(second.structuredContent).toMatchObject({
+      notes: [{ id: "older-note" }],
+    });
+    expect(second.structuredContent).not.toHaveProperty("next_cursor");
+
+    const bad = await client.callTool({
+      name: "list_notes",
+      arguments: { cursor: "made-up" },
+    });
+    expect(bad.isError).toBe(true);
+  });
+
   it("calls every list tool with structured results", async () => {
     const { client } = await connect();
 

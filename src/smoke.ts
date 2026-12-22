@@ -157,5 +157,55 @@ export async function runSmoke(
     }),
   );
 
+  results.push(
+    await check("the phone app's return addresses are accepted", async () => {
+      const register = (redirect: string) =>
+        fetchFn(`${base}/oauth/register`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            client_name: "deploy smoke test (phone app)",
+            redirect_uris: [redirect],
+            grant_types: ["authorization_code", "refresh_token"],
+            response_types: ["code"],
+            token_endpoint_auth_method: "none",
+          }),
+        });
+
+      const app = await register("app.notedude.mobile:/oauth");
+      if (app.status !== 201)
+        return `Registering app.notedude.mobile:/oauth returned ${app.status}.`;
+      const doubleSlash = await register("app.notedude.mobile://oauth");
+      if (doubleSlash.status !== 400)
+        return `Registering app.notedude.mobile://oauth returned ${doubleSlash.status}, expected 400.`;
+
+      const expoGo = "exp://smoke-test.invalid:8081/--/oauth";
+      const registered = await register(expoGo);
+      if (registered.status !== 201)
+        return `Registering ${expoGo} returned ${registered.status}.`;
+      const { client_id: clientId } = (await registered.json()) as {
+        client_id?: string;
+      };
+      if (!clientId) return "Client registration returned no client_id.";
+      const query = new URLSearchParams({
+        response_type: "code",
+        client_id: clientId,
+        redirect_uri: expoGo,
+        code_challenge: "A".repeat(43),
+        code_challenge_method: "S256",
+        state: "smoke",
+      });
+      const page = await fetchFn(`${base}/oauth/authorize?${query.toString()}`);
+      if (page.status !== 200)
+        return `Sign-in page for Expo Go returned ${page.status}.`;
+      const html = await page.text();
+      if (!html.includes("Expo Go on this device"))
+        return 'The sign-in page doesn\'t name "Expo Go on this device".';
+      if (!html.includes('id="return-link"'))
+        return "The sign-in page has no Return to the app link.";
+      return undefined;
+    }),
+  );
+
   return results;
 }

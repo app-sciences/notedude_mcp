@@ -306,6 +306,41 @@ describe("authorization completion", () => {
   });
 });
 
+describe("the phone app's return addresses (#83)", () => {
+  it.each(["app.notedude.mobile:/oauth", "exp://192.168.1.5:8081/--/oauth"])(
+    "registers %s, returns the code there and exchanges it with PKCE",
+    async (uri) => {
+      const h = harness();
+      const client = await h.service.registerClient({
+        client_name: "notedude phone",
+        redirect_uris: [uri],
+      });
+      const validated = await h.service.validateAuthorizeRequest(
+        authorizeParams(client.client_id, { redirect_uri: uri }),
+      );
+      expect(validated.trusted).toBe(false);
+
+      const { redirectTo } = await h.service.completeAuthorization(
+        authorizeParams(client.client_id, { redirect_uri: uri }),
+        "id-token-alice",
+      );
+      expect(redirectTo.startsWith(`${uri}?`)).toBe(true);
+      const url = new URL(redirectTo);
+      expect(url.searchParams.get("state")).toBe("xyz");
+      const code = url.searchParams.get("code") ?? "";
+
+      const tokens = await h.service.exchangeToken({
+        grant_type: "authorization_code",
+        client_id: client.client_id,
+        code,
+        redirect_uri: uri,
+        code_verifier: VERIFIER,
+      });
+      expect(tokens.access_token).toBeTruthy();
+    },
+  );
+});
+
 describe("token exchange", () => {
   let h: Harness;
   let clientId: string;

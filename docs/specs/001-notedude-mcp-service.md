@@ -198,14 +198,19 @@ remain out of scope (#3).
 
 ### `list_notes`
 
-Lists compatible note records newest-updated first. Input supports `limit` (default 50,
-maximum 100) and `include_archived` (default false). Output includes id, content, title,
-timestamps, pin flags, derived exact tags, and whether matching audio metadata exists. It
-does not return transcript text or a source URI.
+Lists compatible note records newest-updated first (equal times by id). Input supports `limit`
+(default 50, maximum 100), `include_archived` (default false) and `cursor`. Output includes id,
+content, title, timestamps, pin flags, derived exact tags, and whether matching audio metadata
+exists. It does not return transcript text or a source URI.
+
+Paging (#83): when more notes match than `limit`, the output also has `next_cursor`. Passing it as
+`cursor` returns the notes after the last one listed, so every note can be read 100 at a time. The
+cursor is opaque. A note edited while paging moves to the front and may be missed by that pass; a
+new pass from no cursor sees it. A cursor that isn't one the server made is a tool error.
 
 ### `list_notes_by_tag`
 
-Accepts one tag plus the same list controls. Matching is case-insensitive after normalization
+Accepts one tag plus the same list controls, paging included. Matching is case-insensitive after normalization
 and exact: `#work` does not match `#workshop`. A task list's current tag also finds notes under
 its older tags; an older tag finds only itself. Results preserve newest-updated ordering.
 
@@ -313,9 +318,12 @@ A post-deploy smoke test (`npm run smoke -- <base-url>`, also the deploy workflo
 checks the running service rather than the repository: the discovery metadata names
 `<base-url>/mcp`, an unauthenticated `POST /mcp` is challenged with `resource_metadata`, and the
 sign-in page's CSP has a nonce for its script, the Firebase SDK path, and
-`https://apis.google.com` without `unsafe-inline`, `unsafe-eval` or a wildcard. Its checks are
-unit-tested against a fake server, including the CSP that a stale deploy once restored (#19,
-#23). Each run registers one throwaway OAuth client.
+`https://apis.google.com` without `unsafe-inline`, `unsafe-eval` or a wildcard. It also checks
+that the phone app can sign in (#83): the server registers clients for `app.notedude.mobile:/oauth`
+and for an Expo Go address (`exp://<host>/--/oauth`), refuses `app.notedude.mobile://oauth`, and the
+sign-in page for the Expo Go client names "Expo Go on this device" and carries the Return to the app
+link. Its checks are unit-tested against a fake server, including the CSP that a stale deploy once
+restored (#19, #23). Each run registers three throwaway OAuth clients.
 
 ## Acceptance criteria
 

@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
-import { isAllowedRedirectUri } from "../../src/oauth/redirect-uri.js";
+import {
+  isAllowedRedirectUri,
+  redirectTarget,
+} from "../../src/oauth/redirect-uri.js";
 import { challengeFromVerifier, verifyPkce } from "../../src/oauth/pkce.js";
 import { generateToken, hashToken } from "../../src/oauth/tokens.js";
 
@@ -37,6 +40,12 @@ describe("redirect URI policy", () => {
     "http://localhost:6274/callback",
     "http://127.0.0.1:8080/cb",
     "http://[::1]:9000/cb",
+    // The phone app (#83): its own scheme, and Expo Go while testing.
+    "app.notedude.mobile:/oauth",
+    "app.notedude.mobile:/oauth?from=settings",
+    "exp://192.168.1.5:8081/--/oauth",
+    "exp://u.expo.dev/--/oauth",
+    "exp://abc-anonymous-8081.exp.direct/--/sign-in",
   ])("allows %s", (uri) => {
     expect(isAllowedRedirectUri(uri)).toBe(true);
   });
@@ -50,8 +59,37 @@ describe("redirect URI policy", () => {
     "/relative",
     "https://user:pass@example.com/cb",
     "",
+    // Other app schemes, and the phone app's forms bent out of shape (#83).
+    "otherapp:/oauth",
+    "notedude:/oauth",
+    "app.notedude.mobile://evil.example/oauth",
+    "app.notedude.mobile:oauth",
+    "app.notedude.mobile:///oauth",
+    "app.notedude.mobile:/oauth#frag",
+    "exp://192.168.1.5:8081/oauth",
+    "exp://192.168.1.5:8081/--/oauth#frag",
+    "exp://user:pass@192.168.1.5:8081/--/oauth",
+    "exp:///--/oauth",
+    "exps://u.expo.dev/--/oauth",
   ])("rejects %s", (uri) => {
     expect(isAllowedRedirectUri(uri)).toBe(false);
+  });
+});
+
+describe("where the sign-in page says the user goes (#83)", () => {
+  it.each([
+    ["https://claude.ai/api/mcp/auth_callback", "claude.ai"],
+    ["http://localhost:6274/callback", "localhost:6274"],
+    [
+      "exp://192.168.1.5:8081/--/oauth",
+      "Expo Go on this device (192.168.1.5:8081)",
+    ],
+    [
+      "app.notedude.mobile:/oauth",
+      "an app on this device (app.notedude.mobile)",
+    ],
+  ])("%s -> %s", (uri, label) => {
+    expect(redirectTarget(uri)).toBe(label);
   });
 });
 

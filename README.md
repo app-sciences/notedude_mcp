@@ -187,7 +187,8 @@ second site of its own, so neither deploy can replace the other. Locally, use th
    ```
 
 8. Smoke-test the live deployment after every deploy. It checks the discovery metadata, the
-   `/mcp` challenge, and that the sign-in page's Content-Security-Policy lets Firebase Auth load:
+   `/mcp` challenge, that the sign-in page's Content-Security-Policy lets Firebase Auth load, and
+   that the phone app's return addresses are accepted:
 
    ```sh
    npm run smoke -- https://<site-id>.web.app

@@ -4,6 +4,7 @@ import { request, serve } from "../helpers/http.js";
 import { describe, expect, it, vi } from "vitest";
 
 import { createApp } from "../../src/app.js";
+import { runSmoke } from "../../src/smoke.js";
 import { AccountDataService } from "../../src/application/account-data-service.js";
 import { NoteDudeService } from "../../src/application/notedude-service.js";
 import { OAuthService } from "../../src/oauth/service.js";
@@ -710,5 +711,45 @@ describe("mobile sign-in by Firebase ID token exchange", () => {
     // Unknown token, but it must be judged, not rejected as too large.
     expect(response.status).toBe(400);
     expect(field(response, "error")).toBe("invalid_grant");
+  });
+});
+
+describe("deploy smoke test against the real app", () => {
+  /** A fetch that answers from the app in this process, for addresses under BASE. */
+  function viaApp(app: Awaited<ReturnType<typeof build>>["app"]): typeof fetch {
+    return async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(
+        typeof input === "string" || input instanceof URL ? input : input.url,
+      );
+      const method = (init?.method ?? "GET").toUpperCase();
+      let pending =
+        method === "POST"
+          ? request(app).post(url.pathname + url.search)
+          : request(app).get(url.pathname + url.search);
+      for (const [name, value] of Object.entries(
+        (init?.headers ?? {}) as Record<string, string>,
+      )) {
+        pending = pending.set(name, value);
+      }
+      const response = await (init?.body === undefined
+        ? pending
+        : pending.send(init.body as string));
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(response.headers)) {
+        if (typeof value === "string") headers.set(name, value);
+      }
+      return new Response(response.text, { status: response.status, headers });
+    };
+  }
+
+  it("passes every check, the phone app's return addresses included (#83)", async () => {
+    const { app } = await build();
+    const results = await runSmoke(BASE, viaApp(app));
+    expect(results).toEqual([
+      { name: "discovery metadata", ok: true },
+      { name: "unauthenticated /mcp is challenged", ok: true },
+      { name: "sign-in page is served with a usable CSP", ok: true },
+      { name: "the phone app's return addresses are accepted", ok: true },
+    ]);
   });
 });

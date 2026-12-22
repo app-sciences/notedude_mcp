@@ -54,6 +54,12 @@ interface FakeServer {
   mcpStatus?: number;
   mcpChallenge?: string | null;
   authorizeStatus?: number;
+  /** false: a release from before #83, which refuses the phone app's return addresses. */
+  phoneRedirects?: boolean;
+  /** true: a server that wrongly accepts `app.notedude.mobile://...`. */
+  acceptsDoubleSlash?: boolean;
+  /** false: a sign-in page without the Return to the app link. */
+  returnLink?: boolean;
 }
 
 function fakeFetch(server: FakeServer): typeof fetch {
@@ -92,6 +98,15 @@ function fakeFetch(server: FakeServer): typeof fetch {
       );
     }
     if (url.pathname === "/oauth/register" && method === "POST") {
+      const [redirect] = (
+        JSON.parse(init?.body as string) as { redirect_uris: string[] }
+      ).redirect_uris;
+      const phone = !redirect!.startsWith("http");
+      const doubleSlash = redirect!.startsWith("app.notedude.mobile://");
+      if (doubleSlash && !server.acceptsDoubleSlash)
+        return json({ error: "invalid_redirect_uri" }, 400);
+      if (phone && server.phoneRedirects === false)
+        return json({ error: "invalid_redirect_uri" }, 400);
       return json({ client_id: "c".repeat(43) }, 201);
     }
     if (url.pathname === "/oauth/authorize") {
@@ -101,7 +116,15 @@ function fakeFetch(server: FakeServer): typeof fetch {
       if (server.csp !== null) {
         headers["content-security-policy"] = server.csp ?? GOOD_CSP;
       }
-      return new Response("<html></html>", {
+      const redirect = url.searchParams.get("redirect_uri") ?? "";
+      const target = redirect.startsWith("exp:")
+        ? `<p>You will return to Expo Go on this device (${new URL(redirect).host}).</p>`
+        : "";
+      const link =
+        server.returnLink === false
+          ? ""
+          : '<p id="return" hidden><a id="return-link">Return to the app</a></p>';
+      return new Response(`<html>${target}${link}</html>`, {
         status: server.authorizeStatus ?? 200,
         headers,
       });
@@ -119,7 +142,41 @@ describe("runSmoke", () => {
       "discovery metadata",
       "unauthenticated /mcp is challenged",
       "sign-in page is served with a usable CSP",
+      "the phone app's return addresses are accepted",
     ]);
+  });
+
+  it("fails on a release that refuses the phone app's return addresses (#83)", async () => {
+    const results = await runSmoke(BASE, fakeFetch({ phoneRedirects: false }));
+
+    const failed = results.filter((result) => !result.ok);
+    expect(failed.map(({ name }) => name)).toEqual([
+      "the phone app's return addresses are accepted",
+    ]);
+    expect(failed[0]?.detail).toMatch(/app\.notedude\.mobile:\/oauth/);
+  });
+
+  it("fails when the app address with two slashes is accepted", async () => {
+    const results = await runSmoke(
+      BASE,
+      fakeFetch({ acceptsDoubleSlash: true }),
+    );
+
+    expect(
+      results.find(
+        (r) => r.name === "the phone app's return addresses are accepted",
+      )?.detail,
+    ).toMatch(/app\.notedude\.mobile:\/\/oauth/);
+  });
+
+  it("fails when the sign-in page has no Return to the app link", async () => {
+    const results = await runSmoke(BASE, fakeFetch({ returnLink: false }));
+
+    expect(
+      results.find(
+        (r) => r.name === "the phone app's return addresses are accepted",
+      )?.detail,
+    ).toMatch(/Return to the app/);
   });
 
   it("fails when a stale deploy brought back the CSP that blocks sign-in", async () => {
