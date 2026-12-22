@@ -20,10 +20,8 @@ export const BACKLOG: TaskList = {
     "#task-backlog",
     "#tasks-backlog",
     "#tasks-inbox",
-    "#tasks-nearterm",
     "#tasks-shortterm",
     "#tasks-longterm",
-    "#tasks-near-term",
     "#tasks-short-term",
     "#tasks-long-term",
   ],
@@ -31,7 +29,7 @@ export const BACKLOG: TaskList = {
 export const TODO: TaskList = {
   name: "todo",
   tag: "#task-todo",
-  aliases: ["#tasks-todo"],
+  aliases: ["#tasks-todo", "#tasks-nearterm", "#tasks-near-term"],
 };
 export const TODAY: TaskList = {
   name: "today",
