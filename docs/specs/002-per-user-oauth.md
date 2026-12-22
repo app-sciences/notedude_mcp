@@ -180,8 +180,10 @@ Removed: `MCP_AUTH_TOKEN` secret and `NOTEDUDE_USER_UID` parameter.
 Added parameters: `PUBLIC_BASE_URL`, `AUTH_WEB_API_KEY`, `AUTH_DOMAIN`
 (public web config for the sign-in page), `OPENAI_*` unchanged.
 
-The deploy workflow chooses `AUTH_DOMAIN`. A value set on the GitHub environment wins. Otherwise it
-asks Firebase and Google whether they accept the host of `PUBLIC_BASE_URL`:
+The deploy workflow chooses `AUTH_DOMAIN`. A value set on the GitHub environment wins, unless it is
+the project's default `<project>.firebaseapp.com`, which both environments were first set up with and
+which is what breaks sign-in on an iPhone. Otherwise the workflow asks Firebase and Google whether
+they accept the host of `PUBLIC_BASE_URL`:
 
 - **Accepted:** that host.
 - **Refused:** a production deploy fails before anything is deployed, and says which address to add

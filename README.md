@@ -237,16 +237,16 @@ different Google accounts):
 3. In GitHub, create environments `dev` and `production`, each limited to the `main` branch
    (Settings > Environments > Deployment branches), and set these variables on each:
 
-   | Variable                     | DEV                                              | PROD                        |
-   | ---------------------------- | ------------------------------------------------ | --------------------------- |
-   | `FIREBASE_PROJECT_ID`        | `client-david-website-agent`                     | `notedude-mcp`              |
-   | `FIREBASE_HOSTING_SITE`      | `client-david-website-agent`                     | `notedude-mcp`              |
-   | `GCP_WIF_PROVIDER`           | printed by the setup script                      | printed by the setup script |
-   | `AUTH_WEB_API_KEY`           | the project's web API key                        | the project's web API key   |
-   | `OPENAI_SUMMARY_MODEL`       | enabled OpenAI text model                        | enabled OpenAI text model   |
-   | `PUBLIC_BASE_URL`            | optional, default `https://<site>.web.app`       | set for a custom domain     |
-   | `AUTH_DOMAIN`                | leave unset: the deploy uses the site's own host | same                        |
-   | `OPENAI_TRANSCRIPTION_MODEL` | optional, default `gpt-transcribe`               | same                        |
+   | Variable                     | DEV                                        | PROD                        |
+   | ---------------------------- | ------------------------------------------ | --------------------------- |
+   | `FIREBASE_PROJECT_ID`        | `client-david-website-agent`               | `notedude-mcp`              |
+   | `FIREBASE_HOSTING_SITE`      | `client-david-website-agent`               | `notedude-mcp`              |
+   | `GCP_WIF_PROVIDER`           | printed by the setup script                | printed by the setup script |
+   | `AUTH_WEB_API_KEY`           | the project's web API key                  | the project's web API key   |
+   | `OPENAI_SUMMARY_MODEL`       | enabled OpenAI text model                  | enabled OpenAI text model   |
+   | `PUBLIC_BASE_URL`            | optional, default `https://<site>.web.app` | set for a custom domain     |
+   | `AUTH_DOMAIN`                | optional, default the site's own host      | same                        |
+   | `OPENAI_TRANSCRIPTION_MODEL` | optional, default `gpt-transcribe`         | same                        |
 
    Leave `NOTEDUDE_DATA_PROJECT_ID` and `NOTEDUDE_STORAGE_BUCKET` unset: each project serves its
    own data. A missing required variable fails the run with the list of what is missing.
