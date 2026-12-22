@@ -21,7 +21,7 @@ export function contentSecurityPolicy(
 ): string {
   return [
     "default-src 'none'",
-    // The Firebase Auth popup handshake loads Google's gapi loader.
+    // Firebase Auth loads Google's gapi loader to get the result of a pop-up or a redirect.
     `script-src 'nonce-${nonce}' ${FIREBASE_SDK}/ https://apis.google.com`,
     `style-src 'nonce-${nonce}'`,
     "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com",
@@ -67,27 +67,48 @@ ${input.trusted ? "" : '<p id="unverified"><strong>Unverified application.</stro
 <p>After you approve, you will be sent to <strong>${escapeHtml(input.redirectHost)}</strong>.</p>
 <button id="approve" type="button">Sign in with Google and allow</button>
 <button id="deny" type="button">Cancel</button>
+<p id="status" role="status"></p>
 <p id="error" role="alert"></p>
 </main>
 <script type="module" nonce="${input.nonce}">
 import { initializeApp } from "${FIREBASE_SDK}/firebase-app.js";
-import { getAuth, GoogleAuthProvider, signInWithPopup } from "${FIREBASE_SDK}/firebase-auth.js";
+import { getAuth, getRedirectResult, GoogleAuthProvider, signInWithPopup, signInWithRedirect } from "${FIREBASE_SDK}/firebase-auth.js";
+const APPROVED = "notedude-approved-request";
 const app = document.getElementById("app");
-const params = JSON.parse(app.dataset.params);
+const request = app.dataset.params;
+const params = JSON.parse(request);
 const config = JSON.parse(app.dataset.config);
+const approve = document.getElementById("approve");
+const deny = document.getElementById("deny");
+const status = document.getElementById("status");
 const error = document.getElementById("error");
-function fail(message) { error.textContent = message; }
-document.getElementById("deny").addEventListener("click", () => {
-  const target = new URL(params.redirect_uri);
-  target.searchParams.set("error", "access_denied");
-  if (params.state) target.searchParams.set("state", params.state);
-  window.location.assign(target.toString());
-});
-document.getElementById("approve").addEventListener("click", async () => {
-  fail("");
+// A redirect can only return a result through this page's own host (#81).
+const redirects = config.authDomain === window.location.host;
+
+function wait(message) {
+  approve.disabled = deny.disabled = true;
+  status.textContent = message;
+  error.textContent = "";
+}
+function ready(message) {
+  approve.disabled = deny.disabled = false;
+  status.textContent = "";
+  error.textContent = message;
+}
+// The approval is for one request, once: anything else needs its own click.
+function takeApproval() {
   try {
-    const auth = getAuth(initializeApp(config));
-    const result = await signInWithPopup(auth, new GoogleAuthProvider());
+    const approved = sessionStorage.getItem(APPROVED);
+    sessionStorage.removeItem(APPROVED);
+    return approved === request;
+  } catch {
+    return false;
+  }
+}
+async function signIn(getResult) {
+  try {
+    const result = await getResult(getAuth(initializeApp(config)));
+    if (!result) { ready("Sign-in did not complete. Please try again."); return; }
     const idToken = await result.user.getIdToken();
     const response = await fetch("/oauth/authorize/complete", {
       method: "POST",
@@ -95,12 +116,38 @@ document.getElementById("approve").addEventListener("click", async () => {
       body: JSON.stringify({ id_token: idToken, params }),
     });
     const body = await response.json();
-    if (!response.ok) { fail(body.error_description || "Authorization failed."); return; }
+    if (!response.ok) { ready(body.error_description || "Authorization failed."); return; }
     window.location.assign(body.redirect_to);
-  } catch (cause) {
-    fail("Sign-in did not complete.");
+  } catch {
+    ready("Sign-in did not complete. Please try again.");
+  }
+}
+
+deny.addEventListener("click", () => {
+  const target = new URL(params.redirect_uri);
+  target.searchParams.set("error", "access_denied");
+  if (params.state) target.searchParams.set("state", params.state);
+  window.location.assign(target.toString());
+});
+approve.addEventListener("click", async () => {
+  wait("Opening Google…");
+  if (!redirects) { await signIn((auth) => signInWithPopup(auth, new GoogleAuthProvider())); return; }
+  try {
+    sessionStorage.setItem(APPROVED, request);
+    await signInWithRedirect(getAuth(initializeApp(config)), new GoogleAuthProvider());
+  } catch {
+    takeApproval();
+    ready("Sign-in did not complete. Please try again.");
   }
 });
+// The Back button can restore this page as it was left, with its buttons off.
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) { takeApproval(); ready(""); }
+});
+if (redirects && takeApproval()) {
+  wait("Finishing sign-in…");
+  await signIn((auth) => getRedirectResult(auth));
+}
 </script>
 </body>
 </html>`;

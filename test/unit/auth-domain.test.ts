@@ -40,7 +40,7 @@ const choose = (
   settings: Partial<typeof SETTINGS>,
   fetchFn: ReturnType<typeof fakeFetch>,
 ) =>
-  chooseAuthDomain({ ...SETTINGS, ...settings }, fetchFn as typeof fetch, {
+  chooseAuthDomain({ ...SETTINGS, ...settings }, fetchFn, {
     retryDelayMs: 0,
   });
 

@@ -123,12 +123,14 @@ function openTab() {
       html,
     )?.[1];
     if (!script) throw new Error("The page has no script.");
-    const AsyncFunction = (async () => undefined)
-      .constructor as FunctionConstructor;
-    await new AsyncFunction(
+    const AsyncFunction = (async () => undefined).constructor as new (
+      ...args: string[]
+    ) => (...values: unknown[]) => Promise<void>;
+    const run = new AsyncFunction(
       ...Object.keys(globals),
       `"use strict";${script.replace(/^import .*$/gm, "")}`,
-    )(...Object.values(globals));
+    );
+    await run(...Object.values(globals));
 
     return { element, firebase, assign, fetchFn, windowListeners };
   }
