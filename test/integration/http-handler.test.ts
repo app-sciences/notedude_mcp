@@ -717,7 +717,7 @@ describe("mobile sign-in by Firebase ID token exchange", () => {
 describe("deploy smoke test against the real app", () => {
   /** A fetch that answers from the app in this process, for addresses under BASE. */
   function viaApp(app: Awaited<ReturnType<typeof build>>["app"]): typeof fetch {
-    return (async (input: string | URL | Request, init?: RequestInit) => {
+    return async (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(
         typeof input === "string" || input instanceof URL ? input : input.url,
       );
@@ -739,7 +739,7 @@ describe("deploy smoke test against the real app", () => {
         if (typeof value === "string") headers.set(name, value);
       }
       return new Response(response.text, { status: response.status, headers });
-    }) as typeof fetch;
+    };
   }
 
   it("passes every check, the phone app's return addresses included (#83)", async () => {
