@@ -170,6 +170,30 @@ describe("sign-in page on its own auth domain", () => {
     expect(back.assign).toHaveBeenCalledExactlyOnceWith(BACK_TO_APP);
   });
 
+  it("offers a Return to the app link when the address is an app's (#83)", async () => {
+    const appUri = "exp://192.168.1.5:8081/--/oauth";
+    const appBack = `${appUri}?code=c&state=s1`;
+    const tab = openTab();
+    const params = { ...PARAMS, redirect_uri: appUri };
+    await (await tab.load({ params })).element("approve").click();
+
+    const back = await tab.load({
+      params,
+      complete: { status: 200, body: { redirect_to: appBack } },
+    });
+
+    expect(back.assign).toHaveBeenCalledExactlyOnceWith(appBack);
+    expect(back.element("return-link")).toMatchObject({ href: appBack });
+    expect(back.element("return")).toMatchObject({ hidden: false });
+  });
+
+  it("shows no Return link for a web address", async () => {
+    const tab = openTab();
+    await (await tab.load()).element("approve").click();
+    const back = await tab.load();
+    expect(back.element("return")).not.toMatchObject({ hidden: false });
+  });
+
   it("finishes an approval only once", async () => {
     const tab = openTab();
     await (await tab.load()).element("approve").click();

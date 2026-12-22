@@ -103,6 +103,10 @@ the handler on every domain of the project, so:
   are exactly the parameters of the request it now shows. Any other request waits for its own
   approval, so a sign-in meant for one app can never approve another.
 - **Not finished.** If the user comes back without signing in, the page says so and can be used again.
+- **Back to an app.** After sign-in the page sends the user on by itself. When the address is an
+  app's (`app.notedude.mobile:` or `exp:`), it also shows a "Return to the app" link to the same
+  address, because some in-app browsers open an app only after a tap (#83). The code in it is
+  single-use and expires in 60 seconds, as always.
 - **Fallback.** With any other `AUTH_DOMAIN` the page uses the pop-up, because a redirect through
   another site cannot return a result.
 
