@@ -68,6 +68,7 @@ ${input.trusted ? "" : '<p id="unverified"><strong>Unverified application.</stro
 <button id="approve" type="button">Sign in with Google and allow</button>
 <button id="deny" type="button">Cancel</button>
 <p id="status" role="status"></p>
+<p id="return" hidden><a id="return-link">Return to the app</a></p>
 <p id="error" role="alert"></p>
 </main>
 <script type="module" nonce="${input.nonce}">
@@ -82,6 +83,8 @@ const approve = document.getElementById("approve");
 const deny = document.getElementById("deny");
 const status = document.getElementById("status");
 const error = document.getElementById("error");
+const returnBox = document.getElementById("return");
+const returnLink = document.getElementById("return-link");
 // A redirect can only return a result through this page's own host (#81).
 const redirects = config.authDomain === window.location.host;
 
@@ -118,6 +121,11 @@ async function signIn(getResult) {
     const body = await response.json();
     if (!response.ok) { ready(body.error_description || "Authorization failed."); return; }
     window.location.assign(body.redirect_to);
+    // Some in-app browsers open an app's address only after a tap (#83).
+    if (!/^https?:/i.test(body.redirect_to)) {
+      returnLink.href = body.redirect_to;
+      returnBox.hidden = false;
+    }
   } catch {
     ready("Sign-in did not complete. Please try again.");
   }
