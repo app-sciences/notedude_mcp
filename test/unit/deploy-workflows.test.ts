@@ -42,4 +42,13 @@ describe("deploy workflows", () => {
     expect(workflows["deploy.yml"]).toMatch(/environment: dev\b/);
     expect(workflows["release.yml"]).toMatch(/environment: production\b/);
   });
+
+  it("choose the sign-in domain before anything is deployed (#81)", () => {
+    const shared = workflows["_deploy.yml"] ?? "";
+    const chosen = shared.indexOf("node lib/auth-domain-cli.js");
+    expect(chosen).toBeGreaterThan(-1);
+    expect(chosen).toBeLessThan(shared.indexOf("firebase-tools deploy"));
+    // A release from before the check has no such file. Rolling back to it must still work.
+    expect(shared).toMatch(/\[ -f src\/auth-domain-cli\.ts \]/);
+  });
 });
