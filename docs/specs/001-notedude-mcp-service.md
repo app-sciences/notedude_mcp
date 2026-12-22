@@ -28,12 +28,12 @@ The existing NoteDude application stores notes under `users/{uid}/notes/{noteId}
 fields `content`, `pinned`, `tagPinned`, `createdAt`, and `updatedAt`. Tags are exact `#tag`
 tokens embedded in `content`. Task lists are tags too (notedude2#307, spec.md "Task lists"):
 
-| List    | Tag           | Older tags that still mean it                                                                                                                                        |
-| ------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| backlog | `#task`       | `#tasks-inbox`, `#tasks-nearterm`, `#tasks-shortterm`, `#tasks-longterm` (also spelled `-near-term`, `-short-term`, `-long-term`), `#tasks-backlog`, `#task-backlog` |
-| todo    | `#task-todo`  | `#tasks-todo`                                                                                                                                                        |
-| today   | `#task-today` | `#tasks-today`                                                                                                                                                       |
-| done    | `#task-done`  | `#tasks-done`                                                                                                                                                        |
+| List    | Tag           | Older tags that still mean it                                                                                                       |
+| ------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| backlog | `#task`       | `#tasks-inbox`, `#tasks-shortterm`, `#tasks-longterm` (also spelled `-short-term`, `-long-term`), `#tasks-backlog`, `#task-backlog` |
+| todo    | `#task-todo`  | `#tasks-nearterm` (also spelled `-near-term`), `#tasks-todo`                                                                        |
+| today   | `#task-today` | `#tasks-today`                                                                                                                      |
+| done    | `#task-done`  | `#tasks-done`                                                                                                                       |
 
 The service never rewrites an older tag. It finds notes under it, as the app does. The table is
 in `src/domain/task-lists.ts`, with copies in notedude2 and notedude-core; change all three
