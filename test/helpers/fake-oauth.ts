@@ -14,7 +14,10 @@ export class FakeOAuthStore implements OAuthStore {
   clients = new Map<string, OAuthClient>();
   grants = new Map<string, GrantRecord & { revokedAt?: number }>();
   codes = new Map<string, AuthCodeRecord & { usedAt?: number }>();
-  tokens = new Map<string, TokenRecord & { rotatedAt?: number }>();
+  tokens = new Map<
+    string,
+    TokenRecord & { rotatedAt?: number; replacedBy?: string }
+  >();
 
   async saveClient(client: OAuthClient): Promise<void> {
     this.clients.set(client.clientId, client);
@@ -62,9 +65,18 @@ export class FakeOAuthStore implements OAuthStore {
   ): Promise<RotateRefreshResult> {
     const token = this.tokens.get(hash);
     if (token?.kind !== "refresh") return { status: "missing" };
-    if (token.rotatedAt !== undefined)
-      return { status: "reused", grantId: token.grantId };
-    token.rotatedAt = now;
+    const reused = { status: "reused", grantId: token.grantId } as const;
+    if (token.rotatedAt !== undefined) return reused;
+    if (token.replaces !== undefined) {
+      const previous = this.tokens.get(token.replaces);
+      if (!previous) return { status: "missing" };
+      if (previous.rotatedAt === undefined) {
+        previous.rotatedAt = now;
+        previous.replacedBy = hash;
+      } else if (previous.replacedBy !== hash) {
+        return reused;
+      }
+    }
     return { status: "ok", token };
   }
 }

@@ -130,16 +130,22 @@ export class FirestoreOAuthStore implements OAuthStore {
   }
 
   async saveToken(hash: string, token: TokenRecord): Promise<void> {
-    await this.#tokens()
-      .doc(hash)
-      .set({
-        kind: token.kind,
-        grantId: token.grantId,
-        uid: token.uid,
-        clientId: token.clientId,
-        expiresAt: Timestamp.fromMillis(token.expiresAt),
+    const batch = this.firestore.batch();
+    batch.set(this.#tokens().doc(hash), {
+      kind: token.kind,
+      grantId: token.grantId,
+      uid: token.uid,
+      clientId: token.clientId,
+      expiresAt: Timestamp.fromMillis(token.expiresAt),
+      ...(token.replaces !== undefined ? { replaces: token.replaces } : {}),
+      purgeAt: purgeAt(token.expiresAt),
+    });
+    if (token.replaces !== undefined) {
+      batch.update(this.#tokens().doc(token.replaces), {
         purgeAt: purgeAt(token.expiresAt),
       });
+    }
+    await batch.commit();
   }
 
   async getToken(hash: string): Promise<TokenRecord | undefined> {
@@ -155,11 +161,28 @@ export class FirestoreOAuthStore implements OAuthStore {
     return this.firestore.runTransaction(async (transaction) => {
       const data = (await transaction.get(reference)).data();
       if (data?.kind !== "refresh") return { status: "missing" } as const;
-      if (data.rotatedAt !== undefined) {
-        return { status: "reused", grantId: String(data.grantId) } as const;
+      const reused = {
+        status: "reused",
+        grantId: String(data.grantId),
+      } as const;
+      if (data.rotatedAt !== undefined) return reused;
+
+      const token = toToken(data);
+      if (token.replaces !== undefined) {
+        const previous = this.#tokens().doc(token.replaces);
+        const previousData = (await transaction.get(previous)).data();
+        // Its record outlives this token's, so this only happens if someone removed it by hand.
+        if (!previousData) return { status: "missing" } as const;
+        if (previousData.rotatedAt === undefined) {
+          transaction.update(previous, {
+            rotatedAt: Timestamp.fromMillis(now),
+            replacedBy: hash,
+          });
+        } else if (previousData.replacedBy !== hash) {
+          return reused;
+        }
       }
-      transaction.update(reference, { rotatedAt: Timestamp.fromMillis(now) });
-      return { status: "ok", token: toToken(data) } as const;
+      return { status: "ok", token } as const;
     });
   }
 
@@ -184,5 +207,6 @@ function toToken(data: FirebaseFirestore.DocumentData): TokenRecord {
     uid: String(data.uid),
     clientId: String(data.clientId),
     expiresAt: millis(data.expiresAt),
+    ...(typeof data.replaces === "string" ? { replaces: data.replaces } : {}),
   };
 }
