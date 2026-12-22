@@ -53,7 +53,7 @@ one-way hashes.
   assistant cannot be tricked into running it by text inside a note.
 
 - You can disconnect an app at any time through `/oauth/revoke` or by removing the connector
-  from your assistant. Access tokens expire after 1 hour and refresh tokens after 30 days.
+  from your assistant. Access tokens expire after 4 hours and refresh tokens after 30 days.
 - Expired OAuth records and rate-limit counters are removed automatically within days.
 
 ## Limits

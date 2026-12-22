@@ -104,6 +104,15 @@ export class FakeFirestore {
   batch() {
     const operations: Array<() => void> = [];
     return {
+      set: (ref: FakeDocRef, data: Data) => {
+        operations.push(() => this.write(ref.path, data, false));
+      },
+      update: (ref: FakeDocRef, data: Data) => {
+        operations.push(() => {
+          if (!this.docs.has(ref.path)) throw new Error("NOT_FOUND");
+          this.write(ref.path, data, true);
+        });
+      },
       delete: (ref: FakeDocRef) => {
         operations.push(() => this.docs.delete(ref.path));
       },

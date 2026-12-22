@@ -129,13 +129,34 @@ Called by the sign-in page with the Firebase ID token and the original authorize
   be unexpired, be unused, match the client and redirect URI, and `BASE64URL(SHA256(verifier))`
   must equal the stored challenge. A code is consumed atomically. **Presenting an already-used
   code revokes every token issued from it.**
-- `refresh_token`: rotates. The old refresh token is invalidated and a new pair is issued.
-  **Presenting an already-rotated refresh token revokes the whole grant** (reuse detection).
-- Access tokens last 1 hour. Refresh tokens last 30 days. Both are 256-bit random values and are
+- `refresh_token`: rotates. Every renewal issues a new pair. See "Renewal" below for when the old
+  refresh token stops working.
+- Access tokens last 4 hours. Refresh tokens last 30 days. Both are 256-bit random values and are
   stored only as SHA-256 hashes.
 - Errors follow RFC 6749 (`invalid_request`, `invalid_client`, `invalid_grant`,
   `unsupported_grant_type`). Responses set `Cache-Control: no-store`.
 - Rate limited per client and per source address.
+
+#### Renewal
+
+A client can lose the answer to a renewal: the connection drops, or the client fails to save the new
+pair. It then still holds only the old refresh token, and may not try again for hours (#85).
+
+- **The old refresh token works until its replacement is used to renew.** Presenting it again before
+  that issues another new pair, however long it takes, until the token itself expires. Repeats do not
+  extend its 30 days. Using the new _access_ token does not retire the old refresh token, because a
+  client can use a new access token from memory and still fail to save the pair.
+- **After that it is retired, and presenting it revokes the whole grant** (reuse detection).
+- **Only one replacement can win.** If a refresh token was renewed more than once, the first
+  replacement used to renew retires the old token. Presenting one of the others revokes the whole
+  grant. So when a stolen refresh token is used next to the real client's, both have to renew sooner
+  or later, and the second one to do so ends the connection for both.
+- The same pair is never returned twice: only hashes are stored, so the server cannot repeat it.
+- Client, expiry and active-grant checks apply to a repeat as to any renewal.
+- Two sessions that share one saved refresh token can renew at the same moment. Both get a working
+  pair, and whichever is saved last is the one that continues.
+- A refresh token issued before this rule existed names no predecessor. It renews normally, and one
+  that was already retired stays retired.
 
 ### `POST /oauth/revoke` (RFC 7009)
 
@@ -177,13 +198,17 @@ Firestore security rules must deny all client access to them.
 | `oauthClients` | `client_id`       | `clientName`, `redirectUris`, `createdAt`                                                        |
 | `oauthCodes`   | SHA-256 of code   | `uid`, `clientId`, `redirectUri`, `codeChallenge`, `resource`, `grantId`, `expiresAt`, `usedAt?` |
 | `oauthGrants`  | `grantId`         | `uid`, `clientId`, `createdAt`, `revokedAt?`                                                     |
-| `oauthTokens`  | SHA-256 of token  | `kind` (`access`/`refresh`), `grantId`, `uid`, `clientId`, `expiresAt`, `rotatedAt?`             |
+| `oauthTokens`  | SHA-256 of token  | `kind` (`access`/`refresh`), `grantId`, `uid`, `clientId`, `expiresAt`, and the two groups below |
 | `rateLimits`   | key hash + window | `count`, `expiresAt`                                                                             |
+
+A refresh token issued by a renewal also carries `replaces`, the hash of the refresh token it replaces.
+A retired refresh token carries `rotatedAt` and `replacedBy`, the hash of the replacement that was used.
 
 Codes, tokens and rate-limit counters also carry a `purgeAt` timestamp, and a Firestore TTL
 policy on `purgeAt` removes them. For codes and tokens `purgeAt` is `expiresAt` plus 7 days, so
-replaying a spent authorization code or a rotated refresh token is still detected after it has
-expired. Firestore security rules must deny all client access to these collections. NoteDude's
+replaying a spent authorization code or a retired refresh token is still detected after it has
+expired. A renewal also moves the old refresh token's `purgeAt` to that of its replacement, so the
+record that says which replacement won outlives every replacement. Firestore security rules must deny all client access to these collections. NoteDude's
 existing rules already do (everything outside `users/{uid}/notes` is denied); this repository
 deliberately ships no `firestore.rules`, so deploying it can never replace NoteDude's rules.
 
@@ -256,8 +281,13 @@ Added after the security review of this change.
   TTL would break active connections. Growth is bounded by the global registration cap.
 - Any valid Firebase ID token from the project can mint a grant. The `Origin` check stops browser
   CSRF only. A stolen ID token younger than five minutes is enough.
-- A refresh token is consumed before its client check, so a mismatched client can burn it. This
-  only forces a new sign-in.
+- A stolen refresh token that has not been retired works until the real client next renews, or until
+  it expires. Before #85 it stopped working as soon as the real client had renewed once. The theft is
+  still detected, one renewal later.
+- Two sessions that renewed the same refresh token and each kept their own replacement cannot both
+  continue: this looks the same as theft. The second one to renew ends the connection.
+- A client that never saves a renewed pair has to sign in again when its refresh token expires, 30
+  days after it was issued.
 - Revoking a user's grants can miss a grant created in the same instant by a concurrent sign-in.
 - Accounts are limited by quota but not by age or verified email, so many accounts multiply the
   per-user quota. The global breaker and an OpenAI project spend limit are the backstop; set one.
@@ -271,7 +301,10 @@ Written before implementation:
   `http` allowed, other `http` rejected.
 - Authorization codes: single use, expire, bound to client and redirect URI; replay revokes
   the grant.
-- Refresh rotation and reuse detection.
+- Renewal: the old refresh token works again, also hours later, until a replacement is used to renew;
+  after that it revokes the grant; the second of two replacements revokes the grant; repeats do not
+  extend the old token; client, expiry and active-grant checks apply to repeats; tokens from before
+  the rule renew once and are then retired by their replacement.
 - Tokens are stored hashed. No test or log output contains a raw token.
 - Bearer verification: missing, unknown, expired and revoked tokens return 401 with the
   `resource_metadata` challenge before any server is constructed.
