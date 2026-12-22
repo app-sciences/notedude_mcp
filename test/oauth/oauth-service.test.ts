@@ -319,7 +319,7 @@ describe("token exchange", () => {
     const tokens = await exchange(h, clientId, code);
     expect(tokens).toMatchObject({
       token_type: "Bearer",
-      expires_in: 3600,
+      expires_in: 14_400,
       scope: "notes",
     });
     expect(h.store.tokens.has(tokens.access_token)).toBe(false);
@@ -328,7 +328,7 @@ describe("token exchange", () => {
       kind: "access",
       uid: "alice",
       clientId,
-      expiresAt: h.clock.now + 3_600_000,
+      expiresAt: h.clock.now + 14_400_000,
     });
     expect(h.store.tokens.get(hashToken(tokens.refresh_token))).toMatchObject({
       kind: "refresh",
@@ -460,18 +460,177 @@ describe("refresh tokens", () => {
     ).resolves.toEqual({ uid: "alice", clientId });
   });
 
-  it("revokes the whole grant when a rotated token is reused", async () => {
-    const first = await exchange(h, clientId, await authorizeCode(h, clientId));
-    const second = await refresh(first.refresh_token);
+  const HOUR = 3_600_000;
+  const DAY = 24 * HOUR;
+
+  function signIn() {
+    return authorizeCode(h, clientId).then((code) =>
+      exchange(h, clientId, code),
+    );
+  }
+
+  async function works(tokens: { access_token: string }) {
+    return (
+      (await h.service.verifyAccessToken(tokens.access_token)) !== undefined
+    );
+  }
+
+  it("renews again with the old token, hours after the answer was lost", async () => {
+    const first = await signIn();
+    h.clock.now += 6 * HOUR;
+    await refresh(first.refresh_token); // the client never sees this answer
+    h.clock.now += 17 * HOUR;
+
+    const retried = await refresh(first.refresh_token);
+
+    expect(await works(retried)).toBe(true);
+    const next = await refresh(retried.refresh_token);
+    expect(await works(next)).toBe(true);
+  });
+
+  it("renews with the old token as often as the answer is lost", async () => {
+    const first = await signIn();
+    for (let day = 0; day < 20; day += 1) {
+      h.clock.now += DAY;
+      expect(await works(await refresh(first.refresh_token))).toBe(true);
+    }
+  });
+
+  it("does not extend the old token's 30 days by repeating it", async () => {
+    const first = await signIn();
+    h.clock.now += 29 * DAY;
+    const retried = await refresh(first.refresh_token);
+    h.clock.now += 2 * DAY;
+
     expect((await rejection(refresh(first.refresh_token))).code).toBe(
       "invalid_grant",
     );
-    await expect(
-      h.service.verifyAccessToken(second.access_token),
-    ).resolves.toBeUndefined();
-    expect((await rejection(refresh(second.refresh_token))).code).toBe(
+    expect(await works(await refresh(retried.refresh_token))).toBe(true);
+  });
+
+  it("keeps the old token working after the new access token was used", async () => {
+    const first = await signIn();
+    const second = await refresh(first.refresh_token);
+    expect(await works(second)).toBe(true); // used from memory, never saved
+
+    expect(await works(await refresh(first.refresh_token))).toBe(true);
+  });
+
+  it("revokes the whole grant when a token is reused after its replacement", async () => {
+    const first = await signIn();
+    const second = await refresh(first.refresh_token);
+    const third = await refresh(second.refresh_token);
+
+    expect((await rejection(refresh(first.refresh_token))).code).toBe(
       "invalid_grant",
     );
+
+    expect(await works(third)).toBe(false);
+    expect((await rejection(refresh(third.refresh_token))).code).toBe(
+      "invalid_grant",
+    );
+  });
+
+  it("keeps a chain of renewals working, each one retiring the token before", async () => {
+    let tokens = await signIn();
+    for (let renewal = 0; renewal < 20; renewal += 1) {
+      h.clock.now += 4 * HOUR;
+      tokens = await refresh(tokens.refresh_token);
+      expect(await works(tokens)).toBe(true);
+    }
+  });
+
+  it("revokes the grant when a second replacement is used, so a stolen token is found out", async () => {
+    const stolen = await signIn();
+    const client = await refresh(stolen.refresh_token);
+    const thief = await refresh(stolen.refresh_token);
+    const clientNext = await refresh(client.refresh_token);
+
+    expect((await rejection(refresh(thief.refresh_token))).code).toBe(
+      "invalid_grant",
+    );
+    expect(await works(thief)).toBe(false);
+    expect(await works(clientNext)).toBe(false);
+  });
+
+  it("finds the thief out too when the thief renews first", async () => {
+    const stolen = await signIn();
+    const client = await refresh(stolen.refresh_token);
+    const thief = await refresh(stolen.refresh_token);
+    const thiefNext = await refresh(thief.refresh_token);
+
+    expect((await rejection(refresh(client.refresh_token))).code).toBe(
+      "invalid_grant",
+    );
+    expect(await works(thiefNext)).toBe(false);
+  });
+
+  it("gives two sessions that renew at the same moment a working pair each", async () => {
+    const shared = await signIn();
+    const pairs = await Promise.all([
+      refresh(shared.refresh_token),
+      refresh(shared.refresh_token),
+    ]);
+
+    expect(await works(pairs[0])).toBe(true);
+    expect(await works(pairs[1])).toBe(true);
+    // They save to the same place, so only the last one saved is used from here on.
+    const next = await refresh(pairs[1].refresh_token);
+    expect(await works(await refresh(next.refresh_token))).toBe(true);
+  });
+
+  it("lets the replacement be repeated in turn when its own answer is lost", async () => {
+    const first = await signIn();
+    const second = await refresh(first.refresh_token);
+    await refresh(second.refresh_token); // lost
+    const retried = await refresh(second.refresh_token);
+
+    expect(await works(await refresh(retried.refresh_token))).toBe(true);
+  });
+
+  it("rejects a repeat once the grant was revoked", async () => {
+    const first = await signIn();
+    await refresh(first.refresh_token);
+    await h.service.revoke(first.refresh_token);
+
+    expect((await rejection(refresh(first.refresh_token))).code).toBe(
+      "invalid_grant",
+    );
+  });
+
+  it("rejects a repeat by another client without cutting off the real one", async () => {
+    const first = await signIn();
+    await refresh(first.refresh_token);
+    const other = (await register(h)).client_id;
+
+    expect((await rejection(refresh(first.refresh_token, other))).code).toBe(
+      "invalid_grant",
+    );
+    expect(await works(await refresh(first.refresh_token))).toBe(true);
+  });
+
+  it("renews a token from before the rule, then lets its replacement retire it", async () => {
+    const old = await signIn();
+    expect(h.store.tokens.get(hashToken(old.refresh_token))).not.toHaveProperty(
+      "replaces",
+    );
+    const second = await refresh(old.refresh_token);
+    await refresh(second.refresh_token);
+
+    expect((await rejection(refresh(old.refresh_token))).code).toBe(
+      "invalid_grant",
+    );
+  });
+
+  it("still treats a token the old rule had retired as reuse", async () => {
+    const old = await signIn();
+    const record = h.store.tokens.get(hashToken(old.refresh_token));
+    if (record) record.rotatedAt = h.clock.now;
+
+    expect((await rejection(refresh(old.refresh_token))).code).toBe(
+      "invalid_grant",
+    );
+    expect(await works(old)).toBe(false);
   });
 
   it("rejects an expired refresh token", async () => {
@@ -542,7 +701,7 @@ describe("access token verification and revocation", () => {
       clientId,
       await authorizeCode(h, clientId),
     );
-    h.clock.now += 3_600_001;
+    h.clock.now += 14_400_001;
     await expect(
       h.service.verifyAccessToken(tokens.access_token),
     ).resolves.toBeUndefined();

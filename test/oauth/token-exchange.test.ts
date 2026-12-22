@@ -61,7 +61,7 @@ describe("Firebase ID token exchange", () => {
 
     expect(tokens.token_type).toBe("Bearer");
     expect(tokens.scope).toBe("notes");
-    expect(tokens.expires_in).toBe(3600);
+    expect(tokens.expires_in).toBe(14_400);
     expect(tokens).toMatchObject({
       issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
     });
@@ -106,6 +106,11 @@ describe("Firebase ID token exchange", () => {
     await expect(
       h.service.verifyAccessToken(second.access_token),
     ).resolves.toMatchObject({ uid: "alice" });
+    await h.service.exchangeToken({
+      grant_type: "refresh_token",
+      client_id: h.clientId,
+      refresh_token: second.refresh_token,
+    });
     await expect(
       h.service.exchangeToken({
         grant_type: "refresh_token",

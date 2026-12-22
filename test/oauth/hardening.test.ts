@@ -163,7 +163,7 @@ describe("security events", () => {
     );
   });
 
-  it("reports a reused refresh token", async () => {
+  it("reports a reused refresh token, but not the repeat of a lost renewal", async () => {
     const { exchange, client, service, onSecurityEvent } = await connected();
     const first = await exchange();
     const refresh = (token: string) =>
@@ -173,8 +173,12 @@ describe("security events", () => {
         refresh_token: token,
       });
     await refresh(first.refresh_token);
+    const second = await refresh(first.refresh_token);
+    expect(onSecurityEvent).not.toHaveBeenCalled();
+
+    await refresh(second.refresh_token);
     await expect(refresh(first.refresh_token)).rejects.toBeDefined();
-    expect(onSecurityEvent).toHaveBeenCalledWith(
+    expect(onSecurityEvent).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ type: "refresh_token_reuse" }),
     );
   });

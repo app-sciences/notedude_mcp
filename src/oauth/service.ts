@@ -9,7 +9,7 @@ import type {
 import { generateToken, hashToken } from "./tokens.js";
 
 const CODE_TTL_MS = 60_000;
-const ACCESS_TTL_MS = 3_600_000;
+const ACCESS_TTL_MS = 4 * 3_600_000;
 const REFRESH_TTL_MS = 30 * 86_400_000;
 const MAX_AUTH_AGE_SECONDS = 300;
 const MAX_REDIRECT_URIS = 10;
@@ -454,8 +454,9 @@ export class OAuthService {
     const client = await this.#findClient(client_id);
     if (!client) throw new OAuthError("invalid_client", "Unknown client.", 401);
 
+    const presented = hashToken(refresh_token);
     const rotated = await this.#store.rotateRefreshToken(
-      hashToken(refresh_token),
+      presented,
       this.#now(),
     );
     if (rotated.status === "reused") {
@@ -476,11 +477,13 @@ export class OAuthService {
     ) {
       throw new OAuthError("invalid_grant", "The refresh token is invalid.");
     }
-    return this.#issueTokens(record);
+    return this.#issueTokens(record, presented);
   }
 
   async #issueTokens(
     base: Pick<TokenRecord, "grantId" | "uid" | "clientId">,
+    /** On a renewal: the hash of the refresh token the new one replaces. */
+    replaces?: string,
   ): Promise<TokenResponse> {
     const accessToken = generateToken();
     const refreshToken = generateToken();
@@ -498,6 +501,7 @@ export class OAuthService {
       kind: "refresh",
       ...common,
       expiresAt: this.#now() + REFRESH_TTL_MS,
+      ...(replaces !== undefined ? { replaces } : {}),
     });
     return {
       access_token: accessToken,

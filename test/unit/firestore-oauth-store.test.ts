@@ -101,8 +101,7 @@ describe("FirestoreOAuthStore", () => {
     expect(purge).toBeGreaterThan(code.expiresAt + 86_400_000);
   });
 
-  it("rotates a refresh token once and reports reuse afterwards", async () => {
-    const { store } = setup();
+  describe("renewing a refresh token", () => {
     const token = {
       kind: "refresh" as const,
       grantId: "g1",
@@ -110,17 +109,86 @@ describe("FirestoreOAuthStore", () => {
       clientId: "c1",
       expiresAt: 9_000,
     };
-    await store.saveToken("rt", token);
-    expect(await store.rotateRefreshToken("rt", 1)).toEqual({
-      status: "ok",
-      token,
+    const replacement = { ...token, expiresAt: 20_000, replaces: "rt" };
+    const reused = { status: "reused", grantId: "g1" };
+    const purge = (db: FakeFirestore, hash: string) =>
+      (db.docs.get(`oauthTokens/${hash}`)?.purgeAt as Timestamp).toMillis();
+
+    it("allows a token until its replacement is used, then reports reuse", async () => {
+      const { store } = setup();
+      await store.saveToken("rt", token);
+      expect(await store.rotateRefreshToken("rt", 1)).toEqual({
+        status: "ok",
+        token,
+      });
+      await store.saveToken("rt2", replacement);
+      expect(await store.rotateRefreshToken("rt", 2)).toEqual({
+        status: "ok",
+        token,
+      });
+
+      expect(await store.rotateRefreshToken("rt2", 3)).toEqual({
+        status: "ok",
+        token: replacement,
+      });
+      expect(await store.rotateRefreshToken("rt", 4)).toEqual(reused);
     });
-    expect(await store.rotateRefreshToken("rt", 2)).toEqual({
-      status: "reused",
-      grantId: "g1",
+
+    it("records which replacement retired the token, and when", async () => {
+      const { store, db } = setup();
+      await store.saveToken("rt", token);
+      await store.saveToken("rt2", replacement);
+      await store.rotateRefreshToken("rt2", 3);
+      await store.rotateRefreshToken("rt2", 5); // a repeat changes nothing
+
+      expect(db.docs.get("oauthTokens/rt")).toMatchObject({
+        rotatedAt: Timestamp.fromMillis(3),
+        replacedBy: "rt2",
+      });
+      expect(db.docs.get("oauthTokens/rt2")).not.toHaveProperty("rotatedAt");
     });
-    expect(await store.rotateRefreshToken("none", 2)).toEqual({
-      status: "missing",
+
+    it("lets only one of two replacements win", async () => {
+      const { store } = setup();
+      await store.saveToken("rt", token);
+      await store.saveToken("rt2", replacement);
+      await store.saveToken("rt2b", replacement);
+
+      expect((await store.rotateRefreshToken("rt2", 3)).status).toBe("ok");
+      expect(await store.rotateRefreshToken("rt2b", 4)).toEqual(reused);
+      expect((await store.rotateRefreshToken("rt2", 5)).status).toBe("ok");
+    });
+
+    it("keeps the old token's record as long as its replacement's", async () => {
+      const { store, db } = setup();
+      await store.saveToken("rt", token);
+      const before = purge(db, "rt");
+      await store.saveToken("rt2", replacement);
+
+      expect(purge(db, "rt")).toBeGreaterThan(before);
+      expect(purge(db, "rt")).toBe(purge(db, "rt2"));
+      expect((await store.getToken("rt"))?.expiresAt).toBe(token.expiresAt);
+    });
+
+    it("reports a token retired before replacements were recorded as reused", async () => {
+      const { store, db } = setup();
+      await store.saveToken("rt", token);
+      db.write("oauthTokens/rt", { rotatedAt: Timestamp.fromMillis(1) }, true);
+
+      expect(await store.rotateRefreshToken("rt", 2)).toEqual(reused);
+    });
+
+    it("refuses an unknown token, and one whose predecessor's record is gone", async () => {
+      const { store, db } = setup();
+      expect(await store.rotateRefreshToken("none", 2)).toEqual({
+        status: "missing",
+      });
+      await store.saveToken("rt", token);
+      await store.saveToken("rt2", replacement);
+      db.docs.delete("oauthTokens/rt");
+      expect(await store.rotateRefreshToken("rt2", 2)).toEqual({
+        status: "missing",
+      });
     });
   });
 
