@@ -1,4 +1,5 @@
 import { extractTags } from "./note.js";
+import { TASK_LISTS } from "./task-lists.js";
 
 /**
  * Spoken tags: a voice note that ends with "pound pound <words>" means "tag this note with
@@ -65,8 +66,11 @@ function keyOf(tagOrWords: string): string {
 }
 
 /**
- * Reuses the existing tag with exactly these words, ignoring case and separators (so
- * "tasks today", `#tasks-today` and `#tasks_today` are the same). Among several, the most used
+ * The name of a task list, in any of its spellings, is that list's current tag: "task today"
+ * and "tasks today" sound the same, and both mean `#task-today`.
+ *
+ * Otherwise reuses the existing tag with exactly these words, ignoring case and separators (so
+ * "q3 plans", `#q3-plans` and `#q3_plans` are the same). Among several, the most used
  * wins, then the alphabetically first. Otherwise creates `#word1-word2`.
  */
 export function resolveSpokenTag(
@@ -74,6 +78,15 @@ export function resolveSpokenTag(
   usage: ReadonlyMap<string, number>,
 ): ResolvedSpokenTag {
   const key = keyOf(words.join(""));
+  for (const list of TASK_LISTS) {
+    const spellings = [list.tag, ...list.aliases];
+    if (spellings.some((spelling) => keyOf(spelling) === key)) {
+      return {
+        tag: list.tag,
+        existing: spellings.some((spelling) => usage.has(spelling)),
+      };
+    }
+  }
   const matches = [...usage.entries()]
     .filter(([tag]) => keyOf(tag) === key)
     .sort(([tagA, countA], [tagB, countB]) =>

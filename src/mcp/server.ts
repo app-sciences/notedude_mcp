@@ -9,6 +9,7 @@ import {
 import { AudioInputError } from "../domain/audio-input.js";
 import { FileInputError } from "../domain/file-input.js";
 import { NoteInputError, type NoteView } from "../domain/note.js";
+import { TASK_LISTS_HELP } from "../domain/task-lists.js";
 import { RateLimitError } from "../rate-limit.js";
 
 const noteOutputSchema = z.object({
@@ -217,8 +218,7 @@ export function createNoteDudeMcpServer(service: NoteDudeService): McpServer {
     "create_note",
     {
       title: "Create note",
-      description:
-        "Create a NoteDude text note. Tags are stored inline in the note, so it appears in tag lists such as #tasks-today immediately.",
+      description: `Create a NoteDude text note. Tags are stored inline in the note, so it appears in tag lists immediately. ${TASK_LISTS_HELP}`,
       inputSchema: {
         content: z
           .string()
@@ -228,7 +228,7 @@ export function createNoteDudeMcpServer(service: NoteDudeService): McpServer {
           .max(20)
           .optional()
           .describe(
-            "Tags with or without #, for example tasks-today. A tag already in the text is not repeated",
+            "Tags with or without #, for example task or task-today. A tag already in the text is not repeated",
           ),
       },
       outputSchema: { note: noteOutputSchema },
@@ -370,7 +370,8 @@ export function createNoteDudeMcpServer(service: NoteDudeService): McpServer {
     "list_notes_by_tag",
     {
       title: "List notes by tag",
-      description: "List notes containing one exact NoteDude tag.",
+      description:
+        "List notes containing one exact NoteDude tag. A task list's tag (#task, #task-todo, #task-today, #task-done) also finds notes still under the list's older #tasks-* tags.",
       inputSchema: {
         tag: z.string().describe("Exact tag, with or without #"),
         ...listInputShape,
@@ -395,7 +396,8 @@ export function createNoteDudeMcpServer(service: NoteDudeService): McpServer {
     "list_tasks_due_today",
     {
       title: "List tasks due today",
-      description: "List active notes in NoteDude's exact #tasks-today queue.",
+      description:
+        "List active notes in NoteDude's today list (#task-today, or the older #tasks-today), leaving out finished ones.",
       inputSchema: {
         limit: z.number().int().min(1).max(100).default(50),
       },

@@ -16,7 +16,7 @@ function fixture() {
   const repository = new FakeNoteRepository();
   repository.notes.push({
     id: "n1",
-    content: "Groceries #tasks-today\nmilk",
+    content: "Groceries #task-today\nmilk",
     pinned: false,
     tagPinned: false,
     createdAt: T0 - 1000,
@@ -40,8 +40,8 @@ describe("get_note", () => {
     const note = await service.getNote("n1");
     expect(note).toMatchObject({
       id: "n1",
-      title: "Groceries #tasks-today",
-      tags: ["#tasks-today"],
+      title: "Groceries #task-today",
+      tags: ["#task-today"],
       updatedAt: T0,
     });
   });
@@ -65,13 +65,13 @@ describe("update_note", () => {
     const { service, repository } = fixture();
     const updated = await service.updateNote({
       noteId: "n1",
-      content: "Groceries #tasks-done\nmilk, eggs",
+      content: "Groceries #task-done\nmilk, eggs",
     });
-    expect(updated.content).toBe("Groceries #tasks-done\nmilk, eggs");
-    expect(updated.tags).toEqual(["#tasks-done"]);
+    expect(updated.content).toBe("Groceries #task-done\nmilk, eggs");
+    expect(updated.tags).toEqual(["#task-done"]);
     expect(updated.updatedAt).toBe(NOW);
     expect(repository.notes[0]!.content).toBe(
-      "Groceries #tasks-done\nmilk, eggs",
+      "Groceries #task-done\nmilk, eggs",
     );
   });
 
@@ -79,7 +79,7 @@ describe("update_note", () => {
     const { service, repository } = fixture();
     const updated = await service.updateNote({ noteId: "n1", pinned: true });
     expect(updated.pinned).toBe(true);
-    expect(updated.content).toBe("Groceries #tasks-today\nmilk");
+    expect(updated.content).toBe("Groceries #task-today\nmilk");
     expect(updated.updatedAt).toBe(T0);
     expect(repository.updates[0]).not.toHaveProperty("content");
   });
@@ -104,7 +104,7 @@ describe("update_note", () => {
         expectedUpdatedAt: T0,
       }),
     ).rejects.toThrow(/changed since you read it.*get_note/);
-    expect(repository.notes[0]!.content).toBe("Groceries #tasks-today\nmilk");
+    expect(repository.notes[0]!.content).toBe("Groceries #task-today\nmilk");
   });
 
   it("without expectedUpdatedAt the write is unconditional", async () => {

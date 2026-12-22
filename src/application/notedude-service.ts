@@ -14,6 +14,7 @@ import {
   buildNoteContent,
   extractTags,
   hasExactTag,
+  hasTagOrAlias,
   MAX_NOTE_CONTENT_LENGTH,
   NoteInputError,
   toNoteView,
@@ -27,6 +28,7 @@ import {
   splitSpokenTag,
   tagUsage,
 } from "../domain/spoken-tag.js";
+import { DONE, TODAY } from "../domain/task-lists.js";
 import type {
   AiProcessor,
   AttachmentStore,
@@ -568,7 +570,7 @@ export class NoteDudeService {
     if (!tag) throw new Error("tag is required.");
     return this.#filterAndProject(await this.#repository.listNotes(), {
       ...input,
-      predicate: (note) => hasExactTag(note.content, tag),
+      predicate: (note) => hasTagOrAlias(note.content, tag),
     });
   }
 
@@ -579,8 +581,8 @@ export class NoteDudeService {
       ...input,
       includeArchived: false,
       predicate: (note) =>
-        hasExactTag(note.content, "#tasks-today") &&
-        !hasExactTag(note.content, "#tasks-done"),
+        hasTagOrAlias(note.content, TODAY.tag) &&
+        !hasTagOrAlias(note.content, DONE.tag),
     });
   }
 

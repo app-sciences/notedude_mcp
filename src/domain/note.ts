@@ -1,3 +1,5 @@
+import { tagSpellings } from "./task-lists.js";
+
 export interface NoteRecord {
   id: string;
   content: string;
@@ -40,6 +42,14 @@ export function extractTags(content: string): string[] {
 
 export function hasExactTag(content: string, tag: string): boolean {
   return extractTags(content).includes(tag.toLowerCase());
+}
+
+/** Like hasExactTag, but a task list's tag also finds notes under the list's older tags. */
+export function hasTagOrAlias(content: string, tag: string): boolean {
+  const tags = extractTags(content);
+  return tagSpellings(tag.toLowerCase()).some((spelling) =>
+    tags.includes(spelling),
+  );
 }
 
 export const ARCHIVED_TAG = "#archived";

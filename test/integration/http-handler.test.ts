@@ -645,7 +645,7 @@ describe("mobile sign-in by Firebase ID token exchange", () => {
       app,
       field(response, "access_token"),
       "create_audio_note",
-      { transcript: "Buy coffee beans", tags: ["tasks-today"] },
+      { transcript: "Buy coffee beans", tags: ["task-today"] },
     );
 
     expect(created.status).toBe(200);

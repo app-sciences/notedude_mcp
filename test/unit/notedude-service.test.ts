@@ -56,7 +56,7 @@ describe("NoteDudeService.createAudioNote", () => {
       audioBase64: original.toString("base64"),
       mimeType: "audio/mpeg",
       filename: "note.mp3",
-      tags: ["Work", "#tasks-today"],
+      tags: ["Work", "#task-today"],
     });
 
     expect(order).toEqual([
@@ -77,7 +77,7 @@ describe("NoteDudeService.createAudioNote", () => {
     expect(ai.summarizedTranscript).toBe(ai.transcript);
     expect(repository.processingWrites[0]).toMatchObject({
       noteId: "note-123",
-      tags: ["#work", "#tasks-today"],
+      tags: ["#work", "#task-today"],
       source: {
         uri: expect.stringMatching(/^gs:\/\//),
         path: `users/user-1/attachments/${attachmentId}`,
@@ -102,7 +102,7 @@ describe("NoteDudeService.createAudioNote", () => {
       audioReference: reference,
       transcript: ai.transcript,
       summary: ai.summary,
-      tags: ["#work", "#tasks-today"],
+      tags: ["#work", "#task-today"],
     });
   });
 
@@ -269,28 +269,69 @@ describe("NoteDudeService note queries", () => {
   it("lists only active, not-done notes in the exact today task queue", async () => {
     const { service, repository } = createFixture();
     repository.notes = [
-      note({ id: "today", content: "Call Sam #tasks-today", updatedAt: 1 }),
+      note({ id: "today", content: "Call Sam #task-today", updatedAt: 1 }),
       note({
         id: "substring",
-        content: "Not today #tasks-todayish",
+        content: "Not today #task-todayish",
         updatedAt: 5,
       }),
       note({
         id: "done",
-        content: "Finished #tasks-today #tasks-done",
+        content: "Finished #task-today #task-done",
         updatedAt: 4,
       }),
       note({
         id: "archived",
-        content: "Old #tasks-today #archived",
+        content: "Old #task-today #archived",
         updatedAt: 3,
       }),
-      note({ id: "newer", content: "Write report #TASKS-TODAY", updatedAt: 2 }),
+      note({ id: "newer", content: "Write report #TASK-TODAY", updatedAt: 2 }),
     ];
 
     const results = await service.listTasksDueToday({ limit: 10 });
 
     expect(results.map(({ id }) => id)).toEqual(["newer", "today"]);
+  });
+
+  it("finds today's notes under the older tag, and leaves out notes done under either", async () => {
+    const { service, repository } = createFixture();
+    repository.notes = [
+      note({ id: "old", content: "Call Sam #tasks-today", updatedAt: 1 }),
+      note({ id: "new", content: "Call Jo #task-today", updatedAt: 2 }),
+      note({ id: "a", content: "x #tasks-today #task-done", updatedAt: 3 }),
+      note({ id: "b", content: "x #task-today #tasks-done", updatedAt: 4 }),
+      note({ id: "backlog", content: "x #task", updatedAt: 5 }),
+    ];
+
+    const results = await service.listTasksDueToday({ limit: 10 });
+
+    expect(results.map(({ id }) => id)).toEqual(["new", "old"]);
+    expect(results[1]?.content).toBe("Call Sam #tasks-today");
+  });
+
+  it("lists a task list's notes under its current and older tags, but an older tag only by itself", async () => {
+    const { service, repository } = createFixture();
+    repository.notes = [
+      note({ id: "backlog", content: "a #task", updatedAt: 7 }),
+      note({ id: "short", content: "b #tasks-shortterm", updatedAt: 6 }),
+      note({ id: "near", content: "c #tasks-nearterm", updatedAt: 5 }),
+      note({
+        id: "hyphen",
+        content: "c #tasks-acme #tasks-near-term",
+        updatedAt: 4,
+      }),
+      note({ id: "todo", content: "d #task-todo", updatedAt: 3 }),
+      note({ id: "today", content: "e #tasks-today", updatedAt: 2 }),
+      note({ id: "plain", content: "f #tasks", updatedAt: 1 }),
+    ];
+    const ids = async (tag: string) =>
+      (await service.listNotesByTag({ tag, limit: 10 })).map(({ id }) => id);
+
+    expect(await ids("task")).toEqual(["backlog", "short"]);
+    expect(await ids("#Task-Todo")).toEqual(["near", "hyphen", "todo"]);
+    expect(await ids("task-today")).toEqual(["today"]);
+    expect(await ids("tasks-shortterm")).toEqual(["short"]);
+    expect(await ids("tasks")).toEqual(["plain"]);
   });
 });
 
@@ -316,26 +357,26 @@ describe("NoteDudeService.createNote", () => {
 
     const created = await service.createNote({
       content: "  Call Sam about the contract  ",
-      tags: ["Work", "#tasks-today"],
+      tags: ["Work", "#task-today"],
     });
 
     expect(repository.textWrites).toEqual([
       {
         noteId: "note-123",
-        content: "Call Sam about the contract\n\n#work #tasks-today",
+        content: "Call Sam about the contract\n\n#work #task-today",
         createdAt: 1_700_000_000_000,
       },
     ]);
     expect(created).toEqual({
       id: "note-123",
-      content: "Call Sam about the contract\n\n#work #tasks-today",
+      content: "Call Sam about the contract\n\n#work #task-today",
       title: "Call Sam about the contract",
       pinned: false,
       tagPinned: false,
       createdAt: 1_700_000_000_000,
       updatedAt: 1_700_000_000_000,
       hasAudio: false,
-      tags: ["#work", "#tasks-today"],
+      tags: ["#work", "#task-today"],
     });
   });
 
