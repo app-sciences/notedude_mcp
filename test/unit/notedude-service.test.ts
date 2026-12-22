@@ -327,8 +327,8 @@ describe("NoteDudeService note queries", () => {
     const ids = async (tag: string) =>
       (await service.listNotesByTag({ tag, limit: 10 })).map(({ id }) => id);
 
-    expect(await ids("task")).toEqual(["backlog", "short", "near", "hyphen"]);
-    expect(await ids("#Task-Todo")).toEqual(["todo"]);
+    expect(await ids("task")).toEqual(["backlog", "short"]);
+    expect(await ids("#Task-Todo")).toEqual(["near", "hyphen", "todo"]);
     expect(await ids("task-today")).toEqual(["today"]);
     expect(await ids("tasks-shortterm")).toEqual(["short"]);
     expect(await ids("tasks")).toEqual(["plain"]);
