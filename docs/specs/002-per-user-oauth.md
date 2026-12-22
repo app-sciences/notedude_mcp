@@ -53,8 +53,17 @@ from a `Host` header.
 
 Public clients only. Accepts `client_name` and `redirect_uris`.
 
-- Every redirect URI must be an absolute `https:` URI, or an `http:` URI whose host is
-  `localhost`, `127.0.0.1` or `[::1]`. No fragments. Anything else returns `invalid_redirect_uri`.
+- Every redirect URI must be one of:
+  - an absolute `https:` URI;
+  - an `http:` URI whose host is `localhost`, `127.0.0.1` or `[::1]`;
+  - the notedude phone app's private-use scheme (RFC 8252 §7.1, the reverse-DNS form of its bundle
+    id): `app.notedude.mobile:/<path>`, with no host (#83);
+  - Expo Go, for testing the phone app: `exp://<host>[:<port>]/--/<path>`. The host is the
+    developer's computer or Expo's tunnel, so it varies (#83).
+
+  No fragments and no user name or password. Anything else returns `invalid_redirect_uri`. The two
+  app forms rely on PKCE, which every authorization request already requires: a scheme proves
+  nothing about which app receives the code (RFC 8252 §8.1).
 - At most 10 redirect URIs and 200 characters for `client_name`.
 - Returns `client_id` (random, 256 bits), `token_endpoint_auth_method: "none"`, the registered
   redirect URIs and `grant_types`. No client secret is issued.
@@ -211,9 +220,11 @@ for summarization. It also states retention and how a user deletes their audio d
 Added after the security review of this change.
 
 - **Impersonation.** Registration is open, so a client name proves nothing. The sign-in page
-  always shows the host the user will be sent to, and shows an "Unverified application" warning
-  unless the redirect URI exactly matches an entry in the trusted allowlist (by default
-  `https://claude.ai/api/mcp/auth_callback`). `client_name` may not contain control, format
+  always shows where the user will be sent: the host for `https:` and `http:`, "Expo Go on this
+  device (<host>)" for `exp:`, and "an app on this device (app.notedude.mobile)" for the app scheme.
+  It shows an "Unverified application" warning unless the redirect URI exactly matches an entry in
+  the trusted allowlist (by default `https://claude.ai/api/mcp/auth_callback`). App schemes are never
+  trusted, since any app can claim one; a claimed `https:` address (universal link) can be, later. `client_name` may not contain control, format
   (zero-width or bidi override) or line-separator characters.
 - **No open redirect.** Authorization errors are returned by redirect only to trusted redirect
   URIs. For every other client the service renders an error page.

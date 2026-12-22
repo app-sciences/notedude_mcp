@@ -198,14 +198,19 @@ remain out of scope (#3).
 
 ### `list_notes`
 
-Lists compatible note records newest-updated first. Input supports `limit` (default 50,
-maximum 100) and `include_archived` (default false). Output includes id, content, title,
-timestamps, pin flags, derived exact tags, and whether matching audio metadata exists. It
-does not return transcript text or a source URI.
+Lists compatible note records newest-updated first (equal times by id). Input supports `limit`
+(default 50, maximum 100), `include_archived` (default false) and `cursor`. Output includes id,
+content, title, timestamps, pin flags, derived exact tags, and whether matching audio metadata
+exists. It does not return transcript text or a source URI.
+
+Paging (#83): when more notes match than `limit`, the output also has `next_cursor`. Passing it as
+`cursor` returns the notes after the last one listed, so every note can be read 100 at a time. The
+cursor is opaque. A note edited while paging moves to the front and may be missed by that pass; a
+new pass from no cursor sees it. A cursor that isn't one the server made is a tool error.
 
 ### `list_notes_by_tag`
 
-Accepts one tag plus the same list controls. Matching is case-insensitive after normalization
+Accepts one tag plus the same list controls, paging included. Matching is case-insensitive after normalization
 and exact: `#work` does not match `#workshop`. A task list's current tag also finds notes under
 its older tags; an older tag finds only itself. Results preserve newest-updated ordering.
 
