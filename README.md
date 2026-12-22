@@ -153,13 +153,19 @@ second site of its own, so neither deploy can replace the other. Locally, use th
    ```text
    PUBLIC_BASE_URL=https://<site-id>.web.app            # the origin that serves /mcp and /oauth
    AUTH_WEB_API_KEY=<the project's web API key>     # public value used by the sign-in page
-   AUTH_DOMAIN=<project-id>.firebaseapp.com
+   AUTH_DOMAIN=<site-id>.web.app                       # the host of PUBLIC_BASE_URL, see step 4
    OPENAI_TRANSCRIPTION_MODEL=gpt-transcribe
    OPENAI_SUMMARY_MODEL=<enabled OpenAI text model chosen by the deployment owner>
    ```
 
-4. Add `<site-id>.web.app` (and any custom domain) to Firebase Authentication's authorized
-   domains.
+4. Let people sign in on the host of `PUBLIC_BASE_URL` (#81):
+   - Add it to Firebase Authentication's authorized domains.
+   - Add `https://<host>/__/auth/handler` to the authorized redirect URIs of the project's "Web client
+     (auto created by Google Service)" (Google Cloud console > Google Auth Platform > Clients).
+
+   Without the second one, set `AUTH_DOMAIN=<project-id>.firebaseapp.com`. Sign-in then uses a pop-up,
+   which does not work on an iPhone.
+
 5. Create Firestore TTL policies on the `purgeAt` field for the collection groups `oauthCodes`,
    `oauthTokens` and `rateLimits`:
 
@@ -181,8 +187,7 @@ second site of its own, so neither deploy can replace the other. Locally, use th
    ```
 
 8. Smoke-test the live deployment after every deploy. It checks the discovery metadata, the
-   `/mcp` challenge, and that the sign-in page's Content-Security-Policy lets the Firebase Auth
-   popup load:
+   `/mcp` challenge, and that the sign-in page's Content-Security-Policy lets Firebase Auth load:
 
    ```sh
    npm run smoke -- https://<site-id>.web.app
@@ -232,16 +237,16 @@ different Google accounts):
 3. In GitHub, create environments `dev` and `production`, each limited to the `main` branch
    (Settings > Environments > Deployment branches), and set these variables on each:
 
-   | Variable                     | DEV                                              | PROD                        |
-   | ---------------------------- | ------------------------------------------------ | --------------------------- |
-   | `FIREBASE_PROJECT_ID`        | `client-david-website-agent`                     | `notedude-mcp`              |
-   | `FIREBASE_HOSTING_SITE`      | `client-david-website-agent`                     | `notedude-mcp`              |
-   | `GCP_WIF_PROVIDER`           | printed by the setup script                      | printed by the setup script |
-   | `AUTH_WEB_API_KEY`           | the project's web API key                        | the project's web API key   |
-   | `OPENAI_SUMMARY_MODEL`       | enabled OpenAI text model                        | enabled OpenAI text model   |
-   | `PUBLIC_BASE_URL`            | optional, default `https://<site>.web.app`       | set for a custom domain     |
-   | `AUTH_DOMAIN`                | optional, default `<project-id>.firebaseapp.com` | same                        |
-   | `OPENAI_TRANSCRIPTION_MODEL` | optional, default `gpt-transcribe`               | same                        |
+   | Variable                     | DEV                                        | PROD                        |
+   | ---------------------------- | ------------------------------------------ | --------------------------- |
+   | `FIREBASE_PROJECT_ID`        | `client-david-website-agent`               | `notedude-mcp`              |
+   | `FIREBASE_HOSTING_SITE`      | `client-david-website-agent`               | `notedude-mcp`              |
+   | `GCP_WIF_PROVIDER`           | printed by the setup script                | printed by the setup script |
+   | `AUTH_WEB_API_KEY`           | the project's web API key                  | the project's web API key   |
+   | `OPENAI_SUMMARY_MODEL`       | enabled OpenAI text model                  | enabled OpenAI text model   |
+   | `PUBLIC_BASE_URL`            | optional, default `https://<site>.web.app` | set for a custom domain     |
+   | `AUTH_DOMAIN`                | optional, default the site's own host      | same                        |
+   | `OPENAI_TRANSCRIPTION_MODEL` | optional, default `gpt-transcribe`         | same                        |
 
    Leave `NOTEDUDE_DATA_PROJECT_ID` and `NOTEDUDE_STORAGE_BUCKET` unset: each project serves its
    own data. A missing required variable fails the run with the list of what is missing.

@@ -65,6 +65,7 @@ jobs:
       # (custom domain, another data project) when they differ.
       - name: Write function parameters
         env:
+          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
           OPT_PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
           OPT_AUTH_DOMAIN: ${{ vars.AUTH_DOMAIN }}
           OPENAI_TRANSCRIPTION_MODEL: ${{ vars.OPENAI_TRANSCRIPTION_MODEL }}
@@ -72,8 +73,17 @@ jobs:
           NOTEDUDE_STORAGE_BUCKET: ${{ vars.NOTEDUDE_STORAGE_BUCKET }}
         run: |
           PUBLIC_BASE_URL="${OPT_PUBLIC_BASE_URL:-https://${FIREBASE_HOSTING_SITE}.web.app}"
-          AUTH_DOMAIN="${OPT_AUTH_DOMAIN:-${FIREBASE_PROJECT_ID}.firebaseapp.com}"
+          export PUBLIC_BASE_URL
           echo "PUBLIC_BASE_URL=$PUBLIC_BASE_URL" >> "$GITHUB_ENV"
+          # People sign in on the server's own host when Google accepts it, and a production
+          # deploy stops here when it doesn't (#81).
+          if [ -f src/auth-domain-cli.ts ]; then
+            npm run build
+            AUTH_DOMAIN="$(node lib/auth-domain-cli.js)"
+          else
+            # Rolling back to a release from before that check.
+            AUTH_DOMAIN="${OPT_AUTH_DOMAIN:-${FIREBASE_PROJECT_ID}.firebaseapp.com}"
+          fi
           {
             echo "PUBLIC_BASE_URL=$PUBLIC_BASE_URL"
             echo "AUTH_WEB_API_KEY=$AUTH_WEB_API_KEY"
@@ -90,6 +100,6 @@ jobs:
           npx firebase-tools deploy --only functions:notedude-mcp,hosting:mcp --project "$FIREBASE_PROJECT_ID" --non-interactive
 
       # Checks the live deployment: discovery, the /mcp challenge, and a sign-in page CSP
-      # that lets the Firebase Auth popup load (#19, #23).
+      # that lets Firebase Auth load (#19, #23).
       - name: Smoke test
         run: npm run smoke -- "$PUBLIC_BASE_URL"

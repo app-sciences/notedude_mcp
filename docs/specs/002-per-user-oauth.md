@@ -71,9 +71,30 @@ Parameters: `response_type=code`, `client_id`, `redirect_uri`, `code_challenge`,
 - `code_challenge` is required and `code_challenge_method` must be `S256`. `plain` is rejected.
 - If `resource` is present it must equal the protected resource URL.
 - On success the service renders a sign-in page that signs the user in with Firebase Google
-  sign-in in a top-level window. The page shows the client name and asks the user to approve.
+  sign-in (see [Google sign-in](#google-sign-in)). The page shows the client name and asks the
+  user to approve.
   It is served with `Content-Security-Policy` (nonce-based scripts), `X-Frame-Options: DENY`,
   `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
+
+#### Google sign-in
+
+Firebase signs the user in through a handler page and a hidden iframe on its `authDomain`. On the
+default `<project>.firebaseapp.com` that iframe belongs to a third site, whose storage every
+iPhone browser, Safari, Firefox and Chrome 115+ keep apart from the handler page's. The result then
+never comes back, and on an iPhone sign-in stops on a blank pop-up (#81). Firebase Hosting serves
+the handler on every domain of the project, so:
+
+- **Own host.** `AUTH_DOMAIN` is the host of `PUBLIC_BASE_URL`, provided Google accepts
+  `https://<host>/__/auth/handler` as a redirect address (a setting of the project's Google client).
+- **Redirect.** When `AUTH_DOMAIN` is the page's own host, "Sign in with Google and allow" goes to
+  Google in the same tab and comes back. There is no pop-up on any device.
+- **Only what was approved.** Before leaving, the page keeps the approved request's parameters in the
+  tab's session storage. When it loads again it removes them, and finishes the sign-in only if they
+  are exactly the parameters of the request it now shows. Any other request waits for its own
+  approval, so a sign-in meant for one app can never approve another.
+- **Not finished.** If the user comes back without signing in, the page says so and can be used again.
+- **Fallback.** With any other `AUTH_DOMAIN` the page uses the pop-up, because a redirect through
+  another site cannot return a result.
 
 ### `POST /oauth/authorize/complete`
 
@@ -159,6 +180,19 @@ Removed: `MCP_AUTH_TOKEN` secret and `NOTEDUDE_USER_UID` parameter.
 Added parameters: `PUBLIC_BASE_URL`, `AUTH_WEB_API_KEY`, `AUTH_DOMAIN`
 (public web config for the sign-in page), `OPENAI_*` unchanged.
 
+The deploy workflow chooses `AUTH_DOMAIN`. A value set on the GitHub environment wins, unless it is
+the project's default `<project>.firebaseapp.com`, which both environments were first set up with and
+which is what breaks sign-in on an iPhone. Otherwise the workflow asks Firebase and Google whether
+they accept the host of `PUBLIC_BASE_URL`:
+
+- **Accepted:** that host.
+- **Refused:** a production deploy fails before anything is deployed, and says which address to add
+  where. Dev warns and uses `<project>.firebaseapp.com`.
+- **No clear answer** (a network error, or a page Google adds later): that host, with a warning, so
+  the check cannot block a release on its own.
+
+Redeploying a release from before this check uses `<project>.firebaseapp.com`, as it did then.
+
 Function options: `maxInstances` is capped at 10. `cors` stays off.
 
 Hosting: `firebase.json` declares a `mcp` Hosting target that rewrites `/mcp`, `/oauth/**`,
@@ -193,8 +227,8 @@ Added after the security review of this change.
 - **Logging.** Authorization-code reuse, refresh-token reuse and bulk revocation are logged as
   security events. Events never contain codes, tokens or note content.
 - The sign-in page's `script-src` is pinned to the nonce, the Firebase SDK path and
-  `https://apis.google.com` (the Google loader the Firebase Auth popup requires; without it the
-  popup stays blank, see #19), and `client_id` values that are not 43 url-safe characters are
+  `https://apis.google.com` (the Google loader Firebase Auth requires for a pop-up and for a
+  redirect; without it sign-in cannot finish, see #19), and `client_id` values that are not 43 url-safe characters are
   rejected before any database lookup.
 
 ### Known limitations
@@ -232,6 +266,12 @@ Written before implementation:
 - `DELETE /account/audio-data` removes only audio-derived data and revokes grants, and requires
   the confirmation body.
 - Discovery documents match the endpoints and `PUBLIC_BASE_URL`.
+- Sign-in page (its script runs against a fake Firebase): it redirects on its own host and never opens
+  a pop-up there; it finishes the approved request after the redirect, once; it does not finish a
+  request with different parameters; it recovers when the user returns without signing in; it uses the
+  pop-up with another `AUTH_DOMAIN`.
+- Choosing `AUTH_DOMAIN`: accepted, refused by Google, refused by Firebase, and no clear answer, for
+  production and dev.
 
 ## Acceptance criteria
 
