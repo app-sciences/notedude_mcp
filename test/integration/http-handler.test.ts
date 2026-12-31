@@ -582,6 +582,20 @@ describe("DELETE /notes/{id}", () => {
     expect(db.docs.size).toBe(2);
   });
 
+  it("counts against the caller's hourly limit", async () => {
+    const { app } = await build({ limits: { mcpPerHour: 2 } });
+    const alice = await connect(app, "token-alice");
+    const statuses = [];
+    for (let index = 0; index < 3; index += 1) {
+      const response = await request(app)
+        .delete("/notes/nope")
+        .set("Authorization", `Bearer ${alice.accessToken}`)
+        .send(body);
+      statuses.push(response.status);
+    }
+    expect(statuses).toEqual([404, 404, 429]);
+  });
+
   it("is not offered to assistants as a tool", async () => {
     const { app } = await build();
     const alice = await connect(app, "token-alice");
