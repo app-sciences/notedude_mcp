@@ -17,7 +17,7 @@ and exposes nine stateless Streamable HTTP tools:
 - `get_note` and `update_note`: read one note, then replace its text and/or pin it. Pass the
   `updated_at` you read as `expected_updated_at` and an edit made in the app in between is
   refused ("changed since you read it") instead of overwritten. A note cannot be emptied or
-  deleted through the service
+  deleted by a tool
 - `list_notes`
 - `list_notes_by_tag`
 - `list_tasks_due_today`
@@ -76,6 +76,7 @@ configuration or tool arguments. See
 | `POST /oauth/revoke`                      | RFC 7009 revocation                                |
 | `/mcp`                                    | The MCP endpoint (bearer token required)           |
 | `DELETE /account/audio-data`              | Delete the caller's audio-derived data             |
+| `DELETE /notes/{id}`                      | Delete one of the caller's notes for good          |
 
 Native apps that already sign the user in with Firebase can skip the browser: register once at
 `/oauth/register`, then `POST /oauth/token` with `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`,

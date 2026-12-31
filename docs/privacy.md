@@ -52,6 +52,10 @@ one-way hashes.
   app you connected. This is deliberately an HTTP request and not an assistant tool, so an
   assistant cannot be tricked into running it by text inside a note.
 
+- An app you signed in to, such as NoteDude on your phone, can delete one note with
+  `DELETE /notes/<note id>` and the `updated_at` it last read. The note, its transcript and its
+  summary are deleted at once. Its recording and attached files are deleted 30 days later, unless
+  another note links to them. This too is an HTTP request and not an assistant tool.
 - You can disconnect an app at any time through `/oauth/revoke` or by removing the connector
   from your assistant. Access tokens expire after 4 hours and refresh tokens after 30 days.
 - Expired OAuth records and rate-limit counters are removed automatically within days.

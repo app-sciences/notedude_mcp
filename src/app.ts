@@ -2,6 +2,8 @@ import express, { type Express } from "express";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 import type { AccountDataService } from "./application/account-data-service.js";
+import type { NoteDeletionService } from "./application/note-deletion.js";
+import { NoteInputError } from "./domain/note.js";
 import { createBearerAuth, createMcpHttpHandler } from "./mcp/http.js";
 import type { FirebaseWebConfig } from "./oauth/authorize-page.js";
 import { createOAuthRouter } from "./oauth/routes.js";
@@ -13,6 +15,7 @@ export interface AppDependencies {
   limiter: RateLimiter;
   createServer: (uid: string) => McpServer;
   accountData: AccountDataService;
+  noteDeletion: NoteDeletionService;
   firebaseWebConfig: FirebaseWebConfig;
   baseUrl?: string;
   limits: {
@@ -79,6 +82,48 @@ export function createApp(dependencies: AppDependencies): Express {
         );
         response.json({ deleted });
       } catch {
+        response.status(500).json({ error: "deletion_failed" });
+      }
+    },
+  );
+
+  // An HTTP request and not an MCP tool, for the same reason as the route above: an assistant
+  // cannot be talked into deleting notes.
+  app.delete(
+    "/notes/:noteId",
+    authenticate,
+    express.json({ limit: "1kb" }),
+    async (request, response) => {
+      const body = (request.body ?? {}) as { expected_updated_at?: unknown };
+      const expectedUpdatedAt =
+        typeof body.expected_updated_at === "string"
+          ? Date.parse(body.expected_updated_at)
+          : NaN;
+      if (Number.isNaN(expectedUpdatedAt)) {
+        response.status(400).json({ error: "expected_updated_at_required" });
+        return;
+      }
+      try {
+        const result = await dependencies.noteDeletion.deleteNote({
+          uid: response.locals.uid as string,
+          noteId: request.params.noteId as string,
+          expectedUpdatedAt,
+        });
+        if (result.status === "not-found") {
+          response.status(404).json({ error: "note_not_found" });
+        } else if (result.status === "conflict") {
+          response.status(409).json({
+            error: "note_changed",
+            updated_at: new Date(result.updatedAt).toISOString(),
+          });
+        } else {
+          response.json({ deleted: true });
+        }
+      } catch (error) {
+        if (error instanceof NoteInputError) {
+          response.status(400).json({ error: "invalid_note_id" });
+          return;
+        }
         response.status(500).json({ error: "deletion_failed" });
       }
     },

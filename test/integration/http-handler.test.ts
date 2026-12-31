@@ -6,6 +6,9 @@ import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../../src/app.js";
 import { runSmoke } from "../../src/smoke.js";
 import { AccountDataService } from "../../src/application/account-data-service.js";
+import { NoteDeletionService } from "../../src/application/note-deletion.js";
+import { FirestoreNoteDeletionStore } from "../../src/adapters/firestore-note-deletion.js";
+import { FakeFirestore } from "../helpers/fake-firestore.js";
 import { NoteDudeService } from "../../src/application/notedude-service.js";
 import { OAuthService } from "../../src/oauth/service.js";
 import { RateLimiter } from "../../src/rate-limit.js";
@@ -76,11 +79,19 @@ async function build(
     );
   });
   const accountStore = new FakeAccountDataStore();
+  const db = new FakeFirestore();
+  const bucket = {
+    file: () => ({ setMetadata: async () => undefined }),
+    getFiles: async (): Promise<[never[]]> => [[]],
+  };
   const app = createApp({
     oauth,
     limiter: new RateLimiter(new FakeRateLimitStore(), now),
     createServer,
     accountData: new AccountDataService({ store: accountStore, oauth }),
+    noteDeletion: new NoteDeletionService({
+      store: new FirestoreNoteDeletionStore(db.asFirestore(), bucket),
+    }),
     firebaseWebConfig: {
       apiKey: "web-api-key",
       authDomain: "demo.firebaseapp.com",
@@ -94,7 +105,15 @@ async function build(
     trustProxyHops: 1,
   });
   await serve(app);
-  return { app, createServer, constructed, repositoryFor, accountStore, store };
+  return {
+    app,
+    createServer,
+    constructed,
+    repositoryFor,
+    accountStore,
+    store,
+    db,
+  };
 }
 
 async function connect(
@@ -489,6 +508,85 @@ describe("DELETE /account/audio-data", () => {
     expect((await callTool(app, bob.accessToken, "list_notes")).status).toBe(
       200,
     );
+  });
+});
+
+describe("DELETE /notes/{id}", () => {
+  const READ_AT = 1_700_000_000_000;
+  const body = { expected_updated_at: new Date(READ_AT).toISOString() };
+
+  async function withNotes() {
+    const built = await build();
+    for (const uid of ["alice", "bob"]) {
+      built.db.docs.set(`users/${uid}/notes/n1`, {
+        content: `${uid}'s note`,
+        updatedAt: READ_AT,
+      });
+    }
+    return built;
+  }
+
+  it("requires authentication", async () => {
+    const { app, db } = await withNotes();
+    const response = await request(app).delete("/notes/n1").send(body);
+    expect(response.status).toBe(401);
+    expect(db.docs.size).toBe(2);
+  });
+
+  it("deletes only the caller's note, and then has no such note", async () => {
+    const { app, db } = await withNotes();
+    const alice = await connect(app, "token-alice");
+    const send = () =>
+      request(app)
+        .delete("/notes/n1")
+        .set("Authorization", `Bearer ${alice.accessToken}`)
+        .send(body);
+    const response = await send();
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ deleted: true });
+    expect([...db.docs.keys()]).toEqual(["users/bob/notes/n1"]);
+    const again = await send();
+    expect(again.status).toBe(404);
+    expect(again.body).toEqual({ error: "note_not_found" });
+  });
+
+  it("keeps a note that changed since it was read", async () => {
+    const { app, db } = await withNotes();
+    const alice = await connect(app, "token-alice");
+    const response = await request(app)
+      .delete("/notes/n1")
+      .set("Authorization", `Bearer ${alice.accessToken}`)
+      .send({ expected_updated_at: new Date(READ_AT - 1).toISOString() });
+    expect(response.status).toBe(409);
+    expect(response.body).toEqual({
+      error: "note_changed",
+      updated_at: new Date(READ_AT).toISOString(),
+    });
+    expect(db.docs.size).toBe(2);
+  });
+
+  it("refuses a request without the time it was read, or with a path for an id", async () => {
+    const { app, db } = await withNotes();
+    const alice = await connect(app, "token-alice");
+    const auth = `Bearer ${alice.accessToken}`;
+    const bare = await request(app)
+      .delete("/notes/n1")
+      .set("Authorization", auth)
+      .send({});
+    expect(bare.status).toBe(400);
+    const path = await request(app)
+      .delete("/notes/..%2F..%2Fbob%2Fnotes%2Fn1")
+      .set("Authorization", auth)
+      .send(body);
+    expect(path.status).toBe(400);
+    expect(db.docs.size).toBe(2);
+  });
+
+  it("is not offered to assistants as a tool", async () => {
+    const { app } = await build();
+    const alice = await connect(app, "token-alice");
+    const response = await callTool(app, alice.accessToken, "delete_note");
+    expect(JSON.stringify(response.body)).toMatch(/not found/i);
   });
 });
 
