@@ -107,7 +107,7 @@ export interface UpdateNoteInput {
 }
 
 /** A Firestore document id: it must never be able to address anything but one note. */
-function assertNoteId(noteId: string): void {
+export function assertNoteId(noteId: string): void {
   if (
     noteId === "" ||
     noteId.length > 1500 ||

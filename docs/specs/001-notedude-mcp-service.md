@@ -196,6 +196,24 @@ unpinned and not tag-pinned. Output is `{ note }` in the same shape the list too
 Invalid or empty input is an MCP tool error and writes nothing. Edit, pin, and delete tools
 remain out of scope (#3).
 
+### Deleting a note (HTTP, not a tool)
+
+The phone app deletes a note with `DELETE /notes/{noteId}`, the same bearer token as `/mcp`, and
+the body `{ "expected_updated_at": "<updated_at it last read>" }`. There is no MCP tool for it, so
+text inside a note cannot get an assistant to delete anything.
+
+| Answer                               | Meaning                                               |
+| ------------------------------------ | ----------------------------------------------------- |
+| `200 {"deleted": true}`              | The note is gone                                      |
+| `404 {"error": "note_not_found"}`    | The caller has no such note                           |
+| `409 {"error": "note_changed", ...}` | Edited since it was read; nothing was deleted         |
+| `400 {"error": "..."}`               | No valid `expected_updated_at`, or an invalid note id |
+
+The note and its `audioNotes` record go in one transaction. Files the note links to get the web
+app's `removedAt` flag, so the attachment sweep deletes them 30 days later unless another note
+mentions them. A recording from before #67 is deleted at once, because the sweep does not cover it.
+The apps ask before deleting; the server does not keep a copy.
+
 ### `list_notes`
 
 Lists compatible note records newest-updated first (equal times by id). Input supports `limit`

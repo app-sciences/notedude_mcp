@@ -18,7 +18,7 @@ import type {
 } from "../application/ports.js";
 import { buildAudioNoteContent, type NoteRecord } from "../domain/note.js";
 
-function asMilliseconds(value: unknown): number {
+export function asMilliseconds(value: unknown): number {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (value instanceof Timestamp) return value.toMillis();
   if (value instanceof Date) return value.getTime();

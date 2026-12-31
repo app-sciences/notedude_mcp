@@ -92,12 +92,16 @@ export class FakeFirestore {
       get(ref: FakeDocRef): Promise<FakeSnapshot>;
       set(ref: FakeDocRef, data: Data): void;
       update(ref: FakeDocRef, data: Data): void;
+      delete(ref: FakeDocRef): void;
     }) => Promise<T>,
   ): Promise<T> {
     return run({
       get: (ref) => ref.get(),
       set: (ref, data) => this.write(ref.path, data, false),
       update: (ref, data) => this.write(ref.path, data, true),
+      delete: (ref) => {
+        this.docs.delete(ref.path);
+      },
     });
   }
 

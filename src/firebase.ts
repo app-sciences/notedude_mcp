@@ -17,6 +17,7 @@ import {
 } from "./adapters/firebase-storage.js";
 import { FirestoreAccountDataStore } from "./adapters/firestore-account-data.js";
 import { FirestoreEntitlementReader } from "./adapters/firestore-entitlements.js";
+import { FirestoreNoteDeletionStore } from "./adapters/firestore-note-deletion.js";
 import { FirestoreNoteRepository } from "./adapters/firestore.js";
 import { FirestoreOAuthStore } from "./adapters/firestore-oauth-store.js";
 import { FirestoreRateLimitStore } from "./adapters/firestore-rate-limit-store.js";
@@ -28,6 +29,7 @@ import {
 } from "./firebase-target.js";
 import { sweepAttachments } from "./application/attachment-sweep.js";
 import { AccountDataService } from "./application/account-data-service.js";
+import { NoteDeletionService } from "./application/note-deletion.js";
 import { NoteDudeService } from "./application/notedude-service.js";
 import { createNoteDudeMcpServer } from "./mcp/server.js";
 import { OAuthService } from "./oauth/service.js";
@@ -140,6 +142,9 @@ function buildApp(): Express {
     accountData: new AccountDataService({
       store: new FirestoreAccountDataStore(firestore, bucket),
       oauth,
+    }),
+    noteDeletion: new NoteDeletionService({
+      store: new FirestoreNoteDeletionStore(firestore, bucket),
     }),
     firebaseWebConfig: {
       apiKey: authWebApiKey.value(),
